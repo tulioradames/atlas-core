@@ -1,4 +1,44 @@
-# Atlas V2.5.2 Oficial
+# Atlas Core
+
+<p align="center"><img src="docs/portfolio-banner.svg" alt="Atlas Core — Gestão operacional, automação e redes" width="100%"></p>
+
+![Versão](https://img.shields.io/badge/versão-2.5.2-7c3aed)
+![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
+![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+[![Qualidade](https://github.com/tulioradames/atlas-core/actions/workflows/quality.yml/badge.svg)](https://github.com/tulioradames/atlas-core/actions/workflows/quality.yml)
+
+## Visão geral
+
+Plataforma web modular para centralizar documentação técnica, projetos, manutenções, expansões e informações de operações de rede. O projeto reúne gestão de processos, automação, integração de dados e controle de acesso em uma aplicação.
+
+| Desafio operacional | Solução implementada |
+| --- | --- |
+| Informações dispersas | Quadros configuráveis, busca e armazenamento central |
+| Controle de acesso | Autenticação própria e permissões por perfil |
+| Falhas de comunicação | Reconexão, validação de gravação e recuperação local |
+| Coleta de informações | Formulários públicos e anexos |
+| Qualidade e manutenção | Testes automatizados, auditoria e homologação |
+
+## Arquitetura em alto nível
+
+```mermaid
+flowchart LR
+    A[Navegador] --> B[API Atlas]
+    B --> C[(PostgreSQL)]
+    B --> D[Arquivos privados]
+    E[Formulários públicos] --> F[Serviço de formulários]
+    F --> C
+    F --> D
+    A --> G[Serviço de arquivos operacionais]
+    G --> H[Armazenamento central]
+```
+
+**Competências demonstradas:** desenvolvimento frontend e backend, APIs, bancos relacionais, autenticação, segurança de aplicações, automação e testes de regressão.
+
+**Explore:** [Manual do usuário](docs/MANUAL_USUARIO_V2.md) · [Segurança](SECURITY.md) · [Testes](tests/) · [Automação de qualidade](.github/workflows/quality.yml)
+
+## Documentação técnica e histórico de versões
 
 ## Novidades da V2.5.2
 
@@ -99,3 +139,7 @@ confirmação explícito documentado no próprio script.
 ## Licença
 
 Consulte [LICENSE](LICENSE).
+
+---
+
+[Portfólio profissional — Túlio Radamés](https://github.com/tulioradames)
