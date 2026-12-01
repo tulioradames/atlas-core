@@ -16,7 +16,7 @@ function assert(condicao, mensagem) {
   if (!condicao) throw new Error(mensagem);
 }
 
-const readme = ler('README.md');
+const readme = ler('README.md').replace(/\r\n/g, '\n');
 const config = ler('config/config.js');
 
 // "V2.4.4 Oficial" -> numero "2.4.4"
@@ -25,10 +25,12 @@ assert(rotulo, 'Nao consegui ler V2_VERSION de config/config.js.');
 const numero = (rotulo.match(/([0-9]+(?:\.[0-9]+)+)/) || [])[1];
 assert(numero, `Nao consegui extrair o numero da versao de ${rotulo}.`);
 
-// 1. o titulo do README e a versao publicada
+// O titulo pode ser a marca; nesse caso, o selo visivel anuncia a versao.
 assert(
-  readme.startsWith(`# Atlas ${rotulo}\n`),
-  `O README abre com uma versao diferente da publicada (${rotulo}). Primeira linha: ${readme.split('\n')[0]}`,
+  readme.startsWith(`# Atlas ${rotulo}\n`)
+    || (readme.startsWith('# Atlas Core\n')
+      && readme.includes(`![Versão](https://img.shields.io/badge/versão-${numero}-`)),
+  `O README nao anuncia a versao publicada (${rotulo}) no titulo ou selo.`,
 );
 
 // 2. existe a secao de novidades desta versao

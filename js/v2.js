@@ -1,7 +1,7 @@
 (function atlasV2Official() {
   'use strict';
 
-window.__ATLAS_VERSION__ = '2.5.2 OFICIAL';
+window.__ATLAS_VERSION__ = '2.5.3 OFICIAL';
 
   // ---------------------------------------------------------------------------
   // VERSAO DOS ARQUIVOS WEB - fonte unica.
@@ -15,13 +15,20 @@ window.__ATLAS_VERSION__ = '2.5.2 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.2-server-required-oficial-r1';
+  const ATLAS_BUILD = '2.5.3-notifications-oficial-r1';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
   // publicada precisa ser registrada aqui antes do deploy.
   // Ordem: mais recente primeiro.
   const CHANGELOG = [
+    {
+      version: 'V2.5.3 Oficial',
+      date: '2026-12-01',
+      notes: [
+        'Notificações: alertas repetidos do mesmo item, nível e vencimento aparecem uma única vez, inclusive no contador; marcar como lido abrange as cópias carregadas.',
+      ],
+    },
     {
       version: 'V2.5.2 Oficial',
       date: '2026-11-26',
@@ -4505,7 +4512,7 @@ window.__ATLAS_VERSION__ = '2.5.2 OFICIAL';
   }
 
   function authVersion() {
-    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.2 Oficial';
+    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.3 Oficial';
   }
 
   function authFeatureList() {
@@ -14143,6 +14150,35 @@ window.__ATLAS_VERSION__ = '2.5.2 OFICIAL';
     boardAutomations(boardEntry.id).forEach((automation) => executeLocalAutomation(automation, boardEntry, itemEntry, { ...payload, eventType }));
   }
 
+  function groupSlaNotifications(entries) {
+    const groups = new Map();
+    const result = [];
+    for (const entry of entries) {
+      let key = null;
+      if (entry.type === 'sla' && entry.itemId && entry.userId && entry.boardId) {
+        const created = new Date(entry.createdAt);
+        const level = entry.data?.level;
+        const days = entry.data?.dias;
+        if (['warning', 'late'].includes(level) && Number.isInteger(days) && Number.isFinite(created.getTime())) {
+          const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(created);
+          const parts = Object.fromEntries(date.map(part => [part.type, part.value]));
+          const due = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + days));
+          key = JSON.stringify([entry.userId, entry.boardId, entry.itemId, level, due.toISOString().slice(0, 10)]);
+        }
+      }
+      const previous = key && groups.get(key);
+      if (previous) {
+        previous.notificationIds = [...new Set([...previous.notificationIds, ...(entry.notificationIds || [entry.id])])];
+        if (entry.readAt) previous.readAt = previous.readAt || entry.readAt;
+      } else {
+        const copy = { ...entry, notificationIds: [...(entry.notificationIds || [entry.id])] };
+        result.push(copy);
+        if (key) groups.set(key, copy);
+      }
+    }
+    return result;
+  }
+
   async function refreshNotifications() {
     if (!runtime.authClient || !runtime.authSession?.user || runtime.notificationsLoading) return;
     runtime.notificationsLoading = true;
@@ -14160,7 +14196,7 @@ window.__ATLAS_VERSION__ = '2.5.2 OFICIAL';
   function renderNotificationDot() {
     const dot = document.querySelector('.atlas-v2-notification-dot');
     if (!dot) return;
-    const unread = (runtime.data?.notifications || []).filter((entry) => !entry.readAt).length;
+    const unread = groupSlaNotifications(runtime.data?.notifications || []).filter((entry) => !entry.readAt).length;
     dot.hidden = unread === 0;
     dot.dataset.count = String(unread);
     const button = dot.closest('button');
@@ -14169,7 +14205,7 @@ window.__ATLAS_VERSION__ = '2.5.2 OFICIAL';
 
   async function openNotificationsDrawer() {
     await refreshNotifications();
-    const notifications = runtime.data.notifications || [];
+    const notifications = groupSlaNotifications(runtime.data.notifications || []);
     const filtered = notifications.filter((entry) => runtime.notificationFilter === 'unread' ? !entry.readAt : runtime.notificationFilter === 'automation' ? entry.type === 'automation' : runtime.notificationFilter === 'mention' ? entry.type === 'mention' : true);
     const rows = filtered.map((entry) => `<article class="atlas-v2-notification-card ${entry.readAt ? 'is-read' : ''}"><button type="button" data-action="notification-open" data-notification-id="${attr(entry.id)}" data-board-id="${attr(entry.boardId || '')}"><span class="atlas-v2-notification-icon"><i data-lucide="${entry.type === 'automation' ? 'workflow' : entry.type === 'sla' ? 'alarm-clock' : 'bell'}"></i></span><span><strong>${escapeHtml(entry.title || 'Notificação')}</strong><p>${escapeHtml(entry.message || '')}</p><small>${formatDateTime(entry.createdAt)}</small></span></button>${entry.readAt ? '' : `<button class="atlas-v2-icon-button" type="button" data-action="notification-read" data-notification-id="${attr(entry.id)}" title="Marcar como lida"><i data-lucide="check"></i></button>`}</article>`).join('');
     const filters = [['all', 'Todas'], ['unread', 'Não lidas'], ['mention', 'Menções'], ['automation', 'Automações']].map(([key, label]) => `<button class="${runtime.notificationFilter === key ? 'is-active' : ''}" type="button" data-action="notification-filter" data-notification-filter="${key}">${label}</button>`).join('');
@@ -14177,11 +14213,13 @@ window.__ATLAS_VERSION__ = '2.5.2 OFICIAL';
   }
 
   async function markNotificationRead(notificationId, openBoardId = '') {
-    const entry = (runtime.data.notifications || []).find((candidate) => candidate.id === notificationId);
-    if (entry && !entry.readAt) entry.readAt = new Date().toISOString();
+    const entry = groupSlaNotifications(runtime.data.notifications || []).find((candidate) => candidate.id === notificationId);
+    const ids = entry?.notificationIds || [notificationId];
+    const now = new Date().toISOString();
+    (runtime.data.notifications || []).forEach(candidate => { if (ids.includes(candidate.id)) candidate.readAt = now; });
     if (runtime.remoteMode && runtime.authClient) {
       try {
-        const { error } = await runtime.authClient.from('atlas_v2_notifications').update({ lida_em: new Date().toISOString() }).eq('id', notificationId);
+        const { error } = await runtime.authClient.from('atlas_v2_notifications').update({ lida_em: now }).in('id', ids);
         if (error) throw error;
       } catch (error) {
         console.warn('Atlas V2: não foi possível sincronizar a leitura da notificação.', error);

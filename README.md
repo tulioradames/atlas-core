@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/portfolio-banner.svg" alt="Atlas Core — Gestão operacional, automação e redes" width="100%"></p>
 
-![Versão](https://img.shields.io/badge/versão-2.5.2-7c3aed)
+![Versão](https://img.shields.io/badge/versão-2.5.3-7c3aed)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
@@ -40,6 +40,16 @@ flowchart LR
 
 ## Documentação técnica e histórico de versões
 
+## Novidades da V2.5.3
+
+- alertas de prazo repetidos aparecem uma vez por item, nivel e vencimento;
+- contador e leitura das notificacoes consideram as copias do mesmo alerta;
+- varredura SQL gera notificacoes apenas apos reservar a marca do alerta, inclusive sob execucoes concorrentes;
+- a migration nao exclui o historico nem altera os destinatarios.
+
+Em instalacoes existentes, a migration `server/atlas-api/sql/010_sla_notificacoes_unicas.sql`
+deve ser aplicada no banco separadamente; publicar os arquivos web nao altera a funcao SQL.
+
 ## Novidades da V2.5.2
 
 - tela de conexao bloqueia os controles enquanto o servidor estiver indisponivel;
@@ -69,7 +79,7 @@ de persistencia; a confirmacao antes da insercao local cobre a criacao direta.
 - localização com mapa, identidade visual renovada e abertos recentemente;
 - cliente da API com suporte a RPC single/maybeSingle, sem registros duplicados.
 
-Esta edição é a V2.5.2 Oficial. Alterações futuras devem ser validadas primeiro
+Esta edição é a V2.5.3 Oficial. Alterações futuras devem ser validadas primeiro
 em homologação e promovidas somente após autorização explícita.
 
 ## Arquitetura
