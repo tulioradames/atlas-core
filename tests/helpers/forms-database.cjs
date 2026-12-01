@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { PGlite } = require('@electric-sql/pglite');
+const { PGlite } = require(process.env.ATLAS_PGLITE_PATH || '@electric-sql/pglite');
 const { randomUUID } = require('node:crypto');
 
 async function formsDatabase() {
@@ -14,6 +14,7 @@ async function formsDatabase() {
     create schema auth; grant usage on schema auth,public to anon,authenticated,service_role;
     create function auth.uid() returns uuid language sql stable as $$
       select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid; $$;`);
+  await db.exec('create function public.atlas_current_user_id() returns uuid language sql stable as $$ select auth.uid(); $$;');
   // Use the real released table definitions and permission functions, not mocks.
   for(const table of tables) {
     const ddl=baseline.match(new RegExp(`CREATE TABLE public\\.${table} \\([\\s\\S]*?\\n\\);`));
@@ -61,6 +62,9 @@ async function formsDatabase() {
   const existingItemsMigration=fs.readFileSync(path.join(root,'supabase/ATLAS_V2_4_6_FORMULARIOS_REGISTROS_EXISTENTES.sql'),'utf8');
   await db.exec(existingItemsMigration);
   await db.exec(existingItemsMigration);
+  const subitemsMigration=fs.readFileSync(path.join(root,'supabase/ATLAS_V2_5_4_FORMULARIOS_SUBELEMENTOS.sql'),'utf8');
+  await db.exec(subitemsMigration);
+  await db.exec(subitemsMigration);
   async function rpc(name,parameters,role='service_role',uid=null) {
     const allowed=new Set(['atlas_v2_save_public_form','atlas_v2_close_public_form','atlas_v2_public_form_counts','atlas_v2_public_form_definition','atlas_v2_submit_public_form','atlas_v2_public_form_image_metadata','atlas_v2_public_form_submission_status','atlas_v2_form_image_cleanup_candidates','atlas_v2_finalize_form_image_cleanup','atlas_v2_delete_form_images']);
     if(!allowed.has(name))throw new Error('Unexpected RPC');

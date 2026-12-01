@@ -1,7 +1,7 @@
 (function atlasV2Official() {
   'use strict';
 
-window.__ATLAS_VERSION__ = '2.5.3 OFICIAL';
+window.__ATLAS_VERSION__ = '2.5.4 OFICIAL';
 
   // ---------------------------------------------------------------------------
   // VERSAO DOS ARQUIVOS WEB - fonte unica.
@@ -15,13 +15,20 @@ window.__ATLAS_VERSION__ = '2.5.3 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.3-notifications-oficial-r1';
+  const ATLAS_BUILD = '2.5.4-subitems-oficial-r1';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
   // publicada precisa ser registrada aqui antes do deploy.
   // Ordem: mais recente primeiro.
   const CHANGELOG = [
+    {
+      version: 'V2.5.4 Oficial',
+      date: '2026-12-01',
+      notes: [
+        'Formulários por link: visitantes podem criar subelementos em um elemento publicado ou editar nome e campos de subelementos existentes.',
+      ],
+    },
     {
       version: 'V2.5.3 Oficial',
       date: '2026-12-01',
@@ -4512,7 +4519,7 @@ window.__ATLAS_VERSION__ = '2.5.3 OFICIAL';
   }
 
   function authVersion() {
-    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.3 Oficial';
+    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.4 Oficial';
   }
 
   function authFeatureList() {

@@ -22,30 +22,42 @@
   }
   function markup(definition) {
     const existing = definition.submissionMode === 'existing';
-    const record = existing
+    const subitems = definition.submissionMode === 'subitems';
+    let record = subitems
+      ? `<fieldset class="form-targets form-action"><legend>O que deseja fazer?</legend><label class="form-target-option"><input type="radio" name="__action__" value="create" checked><span><strong>Criar subelemento</strong></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit" ${(definition.targets || []).some((target) => target.parentId) ? '' : 'disabled'}><span><strong>Editar subelemento existente</strong></span></label></fieldset><div data-subitem-action="create"><label class="form-question"><span>Elemento principal <b aria-hidden="true">*</b></span><select name="__parent__" required><option value="">Selecionar elemento</option>${(definition.targets || []).filter((target) => !target.parentId).map((target) => `<option value="${escape(target.id)}">${escape(target.name)}</option>`).join('')}</select></label><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-subitem-action="edit" hidden><label class="form-question"><span>Subelemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled><option value="">Selecionar subelemento</option>${(definition.targets || []).filter((target) => target.parentId).map((target) => `<option value="${escape(target.id)}">${escape(target.name)}</option>`).join('')}</select></label></div>`
+      : existing
       ? `<fieldset class="form-targets"><legend>Escolha o elemento ou subelemento <b aria-hidden="true">*</b></legend>${(definition.targets || []).map((target) => {
         const depth = Math.min(Math.max(Number(target.depth) || 0, 0), 5);
         return `<label class="form-target-option form-target-depth-${depth}"><input type="radio" name="__target__" value="${escape(target.id)}" required><span><small>${target.parentId ? 'Subelemento' : 'Elemento'}</small><strong>${escape(target.name)}</strong></span></label>`;
       }).join('')}</fieldset>`
       : `<label class="form-question"><span>${escape(definition.nameLabel || 'Nome do registro')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label>`;
+    if (subitems) record += '<div data-subitem-action="edit" hidden><label class="form-question"><span>Nome do subelemento</span><input name="__name_edit__" maxlength="160" disabled></label></div>';
     return `${record}${(definition.fields || []).map((field) => `<div class="form-question ${field.type === 'checkbox' ? 'form-checkbox' : ''}">${field.type === 'checkbox' ? `${control(field)}<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' *' : ''}</label>` : `<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</label>${control(field)}`}${field.help ? `<small>${escape(field.help)}</small>` : ''}</div>`).join('')}`;
   }
   function answers(form, definition) {
     const data = new FormData(form);
-    const result = definition.submissionMode === 'existing'
+    const result = definition.submissionMode === 'subitems'
+      ? (data.get('__action__') === 'edit'
+        ? { __action__: 'edit', __target__: String(data.get('__target__') || '').trim() }
+        : { __action__: 'create', __parent__: String(data.get('__parent__') || '').trim(), __name__: String(data.get('__name__') || '').trim() })
+      : definition.submissionMode === 'existing'
       ? { __target__: String(data.get('__target__') || '').trim() }
       : { __name__: String(data.get('__name__') || '').trim() };
+    const editingSubitem = definition.submissionMode === 'subitems' && result.__action__ === 'edit';
+    if (editingSubitem && String(data.get('__name_edit__') || '').trim()) result.__name__ = String(data.get('__name_edit__')).trim();
     for (const field of definition.fields || []) {
       const key = field.columnId;
       if (field.type === 'image') continue;
-      if (field.type === 'checkbox') result[key] = data.has(key);
+      if (field.type === 'checkbox') {
+        if (!editingSubitem || data.has(key)) result[key] = data.has(key);
+      }
       else if (field.type === 'period') {
         const start = String(data.get(`${key}:start`) || '');
         const end = String(data.get(`${key}:end`) || '');
-        result[key] = start || end ? { start, end } : null;
+        if (!editingSubitem || start || end) result[key] = start || end ? { start, end } : null;
       } else {
         const value = String(data.get(key) || '').trim();
-        result[key] = ['number', 'currency', 'percentage', 'rating'].includes(field.type) ? (value === '' ? null : Number(value)) : value;
+        if (!editingSubitem || value !== '') result[key] = ['number', 'currency', 'percentage', 'rating'].includes(field.type) ? (value === '' ? null : Number(value)) : value;
       }
     }
     return result;

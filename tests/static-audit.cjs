@@ -26,6 +26,7 @@ const deployScript = read('deploy-cloudflare.ps1');
 const auditFixes = read('supabase/ATLAS_V2_4_0_AUDITORIA_CORRECOES.sql');
 const formImagesMigration = read('supabase/ATLAS_V2_4_6_FORMULARIOS_IMAGENS.sql');
 const formExistingItemsMigration = read('supabase/ATLAS_V2_4_6_FORMULARIOS_REGISTROS_EXISTENTES.sql');
+const formSubitemsMigration = read('supabase/ATLAS_V2_5_4_FORMULARIOS_SUBELEMENTOS.sql');
 const manual = read('manual.html');
 
 const releaseLabel = (config.match(/V2_VERSION:\s*"([^"]+)"/) || [])[1];
@@ -346,7 +347,7 @@ assert(!completeSchema.includes('atlas_profiles_update_self'), 'Perfil ainda per
 assert(completeSchema.includes('revoke all on function public.atlas_v2_run_automations'), 'Motor interno de automacoes ainda exposto.');
 assert(completeSchema.includes("public.atlas_v2_can_board(a.board_id,'edit')"), 'Automacoes globais sem limite no schema completo.');
 
-[hotfix, migration, completeSchema, adminApproval, formImagesMigration, formExistingItemsMigration].forEach((sql, index) => {
+[hotfix, migration, completeSchema, adminApproval, formImagesMigration, formExistingItemsMigration, formSubitemsMigration].forEach((sql, index) => {
   const dollarQuotes = (sql.match(/\$\$/g) || []).length;
   assert(dollarQuotes % 2 === 0, `Blocos SQL com delimitadores incompletos no arquivo ${index + 1}.`);
   assert(/\bbegin\s*;/i.test(sql), `Transacao inicial ausente no arquivo SQL ${index + 1}.`);
@@ -397,6 +398,7 @@ assert(
     'ATLAS_V2_5_0_PERFIL.sql',
     'ATLAS_V2_5_0_TROCA_EMAIL.sql',
     'ATLAS_V2_5_0_VISAO_SEM_PODER.sql',
+    'ATLAS_V2_5_4_FORMULARIOS_SUBELEMENTOS.sql',
     // Nao e migracao: e o retrato do esquema em producao, e a unica fonte
     // confiavel sobre o estado do banco. Ver supabase/README.md.
     'BASELINE_PRODUCAO.sql',
