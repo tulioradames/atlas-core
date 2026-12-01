@@ -80,6 +80,7 @@
     const document = new DOMParser().parseFromString(xml, 'application/xml');
     if (document.querySelector('parsererror') || document.documentElement.localName !== 'kml') throw new Error('KML inválido.');
     const rows = [];
+    const types = [];
     const extraNames = new Set();
     function walk(container, folders) {
       for (const element of Array.from(container.children)) {
@@ -106,14 +107,19 @@
             'Localização': lat === null ? '' : `${lat}, ${lng}`,
             'Geometria': geometryName,
           };
+          let itemType = '';
           for (const node of Array.from(element.getElementsByTagName('*'))) {
             if (node.localName !== 'Data' && node.localName !== 'SimpleData') continue;
             const key = String(node.getAttribute('name') || '').trim().slice(0, 100);
+            if (/^(tipo|type|categoria|category)$/i.test(key)) {
+              itemType = (node.localName === 'Data' ? childText(node, 'value') : node.textContent.trim()) || itemType;
+            }
             if (!key || ['Nome', 'Setor', 'Elemento pai', 'Descrição', 'Localização', 'Geometria'].includes(key)) continue;
             extraNames.add(key);
             row[key] = node.localName === 'Data' ? childText(node, 'value') : node.textContent.trim();
           }
           rows.push(row);
+          types.push(itemType.trim() || folders[folders.length - 1] || '');
         }
       }
     }
@@ -121,7 +127,7 @@
     if (!rows.length) throw new Error('O KML não contém marcadores ou traçados para importar.');
     const headers = ['Nome', 'Setor', 'Elemento pai', 'Descrição', 'Localização', 'Geometria', ...extraNames];
     if (headers.length > 100) throw new Error('O KML contém mais de 100 campos distintos.');
-    return { headers, rows };
+    return { headers, rows, types };
   }
 
   function coordinateKey(value) {
@@ -133,13 +139,21 @@
     return `${lat.toFixed(6)},${lng.toFixed(6)}`;
   }
 
-  function plan(rows, mainIndex = -1) {
-    if (mainIndex < 0) return rows.map((row, index) => ({ row, index, linked: false }));
-    const main = rows[mainIndex];
-    const key = coordinateKey(main?.['Localização']);
-    if (!key) throw new Error('Escolha um item principal com coordenada válida.');
-    return [mainIndex, ...rows.map((_, index) => index).filter((index) => index !== mainIndex)]
-      .map((index) => ({ row: rows[index], index, linked: index !== mainIndex && coordinateKey(rows[index]['Localização']) === key }));
+  function plan(rows, types, mainType = '') {
+    if (!mainType) return rows.map((row, index) => ({ row, index, parentIndex: -1 }));
+    const mainIndexes = rows.map((_, index) => index).filter((index) => types[index] === mainType);
+    if (!mainIndexes.length) throw new Error('O tipo principal não foi encontrado no KMZ.');
+    const parentByCoordinate = new Map();
+    mainIndexes.forEach((index) => {
+      const key = coordinateKey(rows[index]['Localização']);
+      if (key && !parentByCoordinate.has(key)) parentByCoordinate.set(key, index);
+    });
+    const mainSet = new Set(mainIndexes);
+    return [...mainIndexes, ...rows.map((_, index) => index).filter((index) => !mainSet.has(index))]
+      .map((index) => ({
+        row: rows[index], index,
+        parentIndex: mainSet.has(index) ? -1 : (parentByCoordinate.get(coordinateKey(rows[index]['Localização'])) ?? -1),
+      }));
   }
 
   root.AtlasKmzImport = {

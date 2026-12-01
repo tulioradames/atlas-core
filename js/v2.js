@@ -1,7 +1,7 @@
 (function atlasV2Official() {
   'use strict';
 
-window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
+window.__ATLAS_VERSION__ = '2.5.6.1 OFICIAL';
 
   // ---------------------------------------------------------------------------
   // VERSAO DOS ARQUIVOS WEB - fonte unica.
@@ -15,13 +15,21 @@ window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.6-localizacao-oficial-r1';
+  const ATLAS_BUILD = '2.5.6.1-kmz-hierarquia-oficial-r1';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
   // publicada precisa ser registrada aqui antes do deploy.
   // Ordem: mais recente primeiro.
   const CHANGELOG = [
+    {
+      version: 'V2.5.6.1 Oficial',
+      date: '2026-12-01',
+      notes: [
+        'Importação: no KMZ, escolha o tipo de item principal; itens de outros tipos na mesma coordenada viram subitens.',
+        'Importação: a escolha de hierarquia e setor único aparece apenas para arquivos KMZ.',
+      ],
+    },
     {
       version: 'V2.5.6 Oficial',
       date: '2026-12-01',
@@ -4536,7 +4544,7 @@ window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
   }
 
   function authVersion() {
-    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.6 Oficial';
+    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.6.1 Oficial';
   }
 
   function authFeatureList() {
@@ -13456,9 +13464,10 @@ window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
           inferredTypes,
           availableSheets: ['KML'],
           skipDuplicates: Boolean(formData.get('skipDuplicates')),
-          geographic: true,
+          kmz: /\.kmz$/i.test(file.name),
+          types: parsed.types,
           sameGroup: true,
-          mainIndex: -1,
+          mainType: '',
         };
         clearOperationProgress();
         openImportPreview();
@@ -13550,11 +13559,10 @@ window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
       body: `<div class="atlas-v2-import-summary"><div><i data-lucide="sheet"></i><span><strong>${preview.headers.length}</strong><small>colunas detectadas</small></span></div><div><i data-lucide="rows-3"></i><span><strong>${preview.rows.length}</strong><small>linhas válidas</small></span></div><div><i data-lucide="copy-check"></i><span><strong>${duplicateCount}</strong><small>possíveis duplicados</small></span></div></div><form id="atlas-v2-import-confirm-form"><div class="atlas-v2-import-mapping">${preview.headers.map((header) => `<label><span><strong>${escapeHtml(header)}</strong><small>${escapeHtml(String(preview.rows[0]?.[header] ?? '').slice(0, 60))} · ${escapeHtml(COLUMN_TYPES[preview.inferredTypes[header]]?.label || preview.inferredTypes[header])}</small></span><i data-lucide="arrow-right"></i><select name="map:${attr(header)}">${importMappingOptions(context, header, preview.mapping[header], preview.inferredTypes[header])}</select></label>`).join('')}</div><div class="atlas-v2-import-sample"><strong>Prévia do que foi lido</strong><div><table><thead><tr>${preview.headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${samples.map((row) => `<tr>${preview.headers.map((header) => `<td>${escapeHtml(String(row[header] ?? '').slice(0, 80))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div><label class="atlas-v2-check-row"><input name="skipDuplicates" type="checkbox" ${preview.skipDuplicates ? 'checked' : ''}><span><strong>Ignorar ${duplicateCount} possível(is) duplicado(s)</strong><small>Revise o mapeamento acima antes de confirmar.</small></span></label></form>`,
       actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="import">Voltar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-import-confirm-form"><i data-lucide="file-check-2"></i>Confirmar importação</button>`,
     });
-    if (preview.geographic) {
-      const candidates = preview.rows.map((row, index) => ({ row, index }))
-        .filter(({ row }) => window.AtlasKmzImport.coordinateKey(row['Localização']));
+    if (preview.kmz) {
+      const types = [...new Set(preview.types.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
       document.getElementById('atlas-v2-import-confirm-form')?.insertAdjacentHTML('afterbegin',
-        `<div class="atlas-v2-import-options"><label class="atlas-v2-check-row"><input name="sameGroup" type="checkbox" ${preview.sameGroup ? 'checked' : ''}><span><strong>Importar tudo no mesmo setor</strong><small>Ignora as pastas do KMZ e usa o setor escolhido antes da análise.</small></span></label><label class="atlas-v2-field"><span>Item principal</span><select name="mainIndex"><option value="-1">Nenhum; manter a hierarquia do KMZ</option>${candidates.map(({ row, index }) => `<option value="${index}" ${index === preview.mainIndex ? 'selected' : ''}>${escapeHtml(String(row.Nome || `Item ${index + 1}`).slice(0, 80))} · ${escapeHtml(row['Localização'])}</option>`).join('')}</select><small>Registros na mesma coordenada serão subitens. Requer um único setor.</small></label></div>`);
+        `<div class="atlas-v2-import-options"><label class="atlas-v2-check-row"><input name="sameGroup" type="checkbox" ${preview.sameGroup ? 'checked' : ''}><span><strong>Importar tudo no mesmo setor</strong><small>Ignora as pastas do KMZ e usa o setor escolhido antes da análise.</small></span></label><label class="atlas-v2-field"><span>Tipo de item principal</span><select name="mainType"><option value="">Nenhum; manter a hierarquia do KMZ</option>${types.map((type) => `<option value="${attr(type)}" ${type === preview.mainType ? 'selected' : ''}>${escapeHtml(type)}</option>`).join('')}</select><small>Outros tipos na mesma coordenada serão subitens. Requer um único setor.</small></label></div>`);
     }
     // Liga a protecao contra fechamento acidental (Esc, clique fora, botao X).
     runtime.importReviewOpen = true;
@@ -13646,22 +13654,16 @@ window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
     const nameHeader = preview.headers.find((header) => mapping[header] === '__name__') || preview.headers[0];
     const groupHeader = preview.headers.find((header) => mapping[header] === '__group__');
     const parentHeader = preview.headers.find((header) => mapping[header] === '__parent__');
-    const sameGroup = preview.geographic && Boolean(data.get('sameGroup'));
-    const mainIndex = preview.geographic ? Number(data.get('mainIndex') ?? -1) : -1;
-    if (!Number.isInteger(mainIndex) || mainIndex >= preview.rows.length || mainIndex < -1) {
-      return toast('O item principal selecionado não está disponível.', true);
-    }
-    if (mainIndex >= 0 && !sameGroup) return toast('Ative um único setor para vincular subitens ao item principal.', true);
+    const sameGroup = preview.kmz && Boolean(data.get('sameGroup'));
+    const mainType = preview.kmz ? String(data.get('mainType') || '') : '';
+    if (mainType && !preview.types.includes(mainType)) return toast('O tipo principal selecionado não está disponível.', true);
+    if (mainType && !sameGroup) return toast('Ative um único setor para vincular subitens aos itens principais.', true);
     let importRows;
     try {
-      importRows = preview.geographic ? window.AtlasKmzImport.plan(preview.rows, mainIndex)
-        : preview.rows.map((row, index) => ({ row, index, linked: false }));
+      importRows = preview.kmz ? window.AtlasKmzImport.plan(preview.rows, preview.types, mainType)
+        : preview.rows.map((row, index) => ({ row, index, parentIndex: -1 }));
     } catch (error) { return toast(error.message, true); }
     const skipDuplicates = Boolean(data.get('skipDuplicates'));
-    const mainName = mainIndex >= 0 ? String(preview.rows[mainIndex][nameHeader] || 'Item importado').trim() : '';
-    if (mainIndex >= 0 && skipDuplicates && fallbackGroup.items.some((entry) => normalizeSearchText(entry.name) === normalizeSearchText(mainName))) {
-      return toast('O item principal já existe neste setor. Desmarque duplicados ou escolha outro item.', true);
-    }
     runtime.importReviewOpen = false;
     runtime.importDiscardOpen = false;
     const initialGroupCount = context.board.groups.length;
@@ -13692,10 +13694,11 @@ window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
     let skipped = 0;
     closeOverlay();
     setOperationProgress('Organizando dados do arquivo', 5, `0 de ${preview.rows.length}`);
-    importRows.forEach(({ row, index, linked }, rowIndex) => {
+    importRows.forEach(({ row, parentIndex }, rowIndex) => {
       const name = String(row[nameHeader] || 'Item importado').trim() || 'Item importado';
       const groupValue = sameGroup ? '' : groupHeader ? row[groupHeader] : '';
-      const parentName = index === mainIndex ? '' : linked ? mainName
+      const parentName = mainType
+        ? (parentIndex >= 0 ? String(preview.rows[parentIndex][nameHeader] || 'Item importado').trim() : '')
         : parentHeader ? String(row[parentHeader] ?? '').trim() : '';
       // Localizar o grupo sem criar: se a linha for ignorada como duplicada, um
       // grupo novo nao deve ficar para tras vazio.
@@ -15015,12 +15018,12 @@ window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
       runtime.importPreview.skipDuplicates = Boolean(target.checked);
       return;
     }
-    if (runtime.importPreview?.geographic && runtime.importReviewOpen && target.name === 'sameGroup') {
+    if (runtime.importPreview?.kmz && runtime.importReviewOpen && target.name === 'sameGroup') {
       runtime.importPreview.sameGroup = Boolean(target.checked);
       return;
     }
-    if (runtime.importPreview?.geographic && runtime.importReviewOpen && target.name === 'mainIndex') {
-      runtime.importPreview.mainIndex = Number(target.value);
+    if (runtime.importPreview?.kmz && runtime.importReviewOpen && target.name === 'mainType') {
+      runtime.importPreview.mainType = target.value;
       return;
     }
     if (target.matches('input[name="create-type"]')) {

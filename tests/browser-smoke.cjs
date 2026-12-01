@@ -1,6 +1,35 @@
 const path = require('node:path');
 const fs = require('node:fs');
+const zlib = require('node:zlib');
 const { pathToFileURL } = require('node:url');
+
+function testKmz(xml) {
+  const name = Buffer.from('doc.kml');
+  const data = Buffer.from(xml);
+  const compressed = zlib.deflateRawSync(data);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(compressed.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(compressed.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + name.length, 12);
+  end.writeUInt32LE(local.length + name.length + compressed.length, 16);
+  return Buffer.concat([local, name, compressed, central, name, end]);
+}
 let chromium;
 try {
   ({ chromium } = require('playwright'));
@@ -421,20 +450,19 @@ try {
         if (!kmlPreview.includes('Local de teste') || !kmlPreview.includes('-5.1, -35.2') || !kmlPreview.includes('Expansao')) {
           throw new Error(`Previa KML incompleta: ${kmlPreview.slice(0, 500)}`);
         }
-        if (!await page.locator('#atlas-v2-import-confirm-form [name="sameGroup"]').isChecked()
-          || !await page.locator('#atlas-v2-import-confirm-form [name="mainIndex"] option[value="0"]').count()) {
-          throw new Error('Opcoes de setor unico e item principal ausentes na previa KML.');
+        if (await page.locator('#atlas-v2-import-confirm-form [name="sameGroup"]').count()
+          || await page.locator('#atlas-v2-import-confirm-form [name="mainType"]').count()) {
+          throw new Error('Opcoes exclusivas de KMZ apareceram na previa KML.');
         }
-        await page.locator('#atlas-v2-import-confirm-form [name="mainIndex"]').selectOption('0');
         await page.locator('button[form="atlas-v2-import-confirm-form"]').click();
-        await page.waitForSelector('.atlas-v2-item-row.is-subitem [data-item-name][value="Mesmo local"]');
+        await page.waitForSelector('.atlas-v2-item-row [data-item-name][value="Mesmo local"]');
         const parentAndChild = await page.evaluate(() => ({
           parent: Boolean(document.querySelector('.atlas-v2-item-row:not(.is-subitem) [data-item-name][value="Local de teste"]')),
-          child: Boolean(document.querySelector('.atlas-v2-item-row.is-subitem [data-item-name][value="Mesmo local"]')),
+          child: Boolean(document.querySelector('.atlas-v2-item-row:not(.is-subitem) [data-item-name][value="Mesmo local"]')),
           folderGroup: [...document.querySelectorAll('.atlas-v2-group-head')].some((entry) => entry.textContent.includes('Outra pasta')),
         }));
-        if (!parentAndChild.parent || !parentAndChild.child || parentAndChild.folderGroup) {
-          throw new Error(`Agrupamento do KMZ incorreto: ${JSON.stringify(parentAndChild)}`);
+        if (!parentAndChild.parent || !parentAndChild.child || !parentAndChild.folderGroup) {
+          throw new Error(`Importacao KML incorreta: ${JSON.stringify(parentAndChild)}`);
         }
         await page.locator('.atlas-v2-toolbar-main [data-action="sort"]').click();
         await page.waitForSelector('#atlas-v2-location-sort-form');
@@ -442,10 +470,25 @@ try {
         await page.locator('#atlas-v2-location-sort-form [name="direction"]').selectOption('far');
         await page.locator('button[form="atlas-v2-location-sort-form"]').click();
         const sortedNames = await page.locator('.atlas-v2-item-row:not(.is-subitem) [data-item-name]').evaluateAll((entries) => entries.map((entry) => entry.value));
-        if (sortedNames.indexOf('Local distante') < 0 || sortedNames.indexOf('Local distante') > sortedNames.indexOf('Local de teste')) {
+        if (sortedNames.indexOf('Local distante') < 0 || sortedNames.indexOf('Local distante') > sortedNames.indexOf('Mesmo local')) {
           throw new Error(`Ordenacao por distancia incorreta: ${sortedNames.join(', ')}`);
         }
         await page.locator('[data-action="clear-board-filters"]').click();
+        await page.locator('.atlas-v2-toolbar-main [data-action="import"]').click();
+        const typedKml = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>Poste</name><Placemark><name>Poste KMZ 1</name><Point><coordinates>-35.2,-5.1</coordinates></Point></Placemark></Folder><Folder><name>CTO</name><Placemark><name>CTO KMZ 1</name><Point><coordinates>-35.2,-5.1</coordinates></Point></Placemark></Folder></Document></kml>';
+        await page.setInputFiles('#atlas-v2-import-form input[name="file"]', {
+          name: 'tipos.kmz', mimeType: 'application/vnd.google-earth.kmz', buffer: testKmz(typedKml),
+        });
+        await page.locator('button[form="atlas-v2-import-form"]').click();
+        await page.waitForSelector('#atlas-v2-import-confirm-form [name="mainType"]');
+        const typeOptions = await page.locator('#atlas-v2-import-confirm-form [name="mainType"] option').evaluateAll((entries) => entries.map((entry) => entry.value));
+        if (!typeOptions.includes('Poste') || !typeOptions.includes('CTO')) throw new Error(`Tipos KMZ ausentes: ${typeOptions.join(', ')}`);
+        await page.locator('#atlas-v2-import-confirm-form [name="mainType"]').selectOption('Poste');
+        await page.locator('button[form="atlas-v2-import-confirm-form"]').click();
+        await page.waitForSelector('.atlas-v2-item-row.is-subitem [data-item-name][value="CTO KMZ 1"]');
+        if (!await page.locator('.atlas-v2-item-row:not(.is-subitem) [data-item-name][value="Poste KMZ 1"]').count()) {
+          throw new Error('Poste do KMZ não foi criado como item principal.');
+        }
         await page.setViewportSize({ width: 590, height: 900 });
         await page.locator('.atlas-v2-toolbar-main [data-action="import"]').click();
         const importLayout = await page.evaluate(() => {

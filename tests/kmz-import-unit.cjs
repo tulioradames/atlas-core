@@ -65,17 +65,26 @@ function kmz(xml) {
     assert.match(result.invalid, /KMZ inválido/);
     const grouping = await page.evaluate(() => {
       const rows = [
-        { Nome: 'Principal', Localização: '-5.1, -35.2' },
-        { Nome: 'Filho', Localização: '-5.1000001, -35.2000001' },
-        { Nome: 'Distante', Localização: '-6, -36' },
+        { Nome: 'CTO 1', Localização: '-5.1000001, -35.2000001' },
+        { Nome: 'Poste 1', Localização: '-5.1, -35.2' },
+        { Nome: 'Poste 2', Localização: '-6, -36' },
+        { Nome: 'CTO 2', Localização: '-6, -36' },
+        { Nome: 'CTO sem poste', Localização: '-7, -37' },
       ];
-      return window.AtlasKmzImport.plan(rows, 0).map(({ index, linked }) => ({ index, linked }));
+      return window.AtlasKmzImport.plan(rows, ['CTO', 'Poste', 'Poste', 'CTO', 'CTO'], 'Poste')
+        .map(({ index, parentIndex }) => ({ index, parentIndex }));
     });
     assert.deepEqual(grouping, [
-      { index: 0, linked: false },
-      { index: 1, linked: true },
-      { index: 2, linked: false },
+      { index: 1, parentIndex: -1 },
+      { index: 2, parentIndex: -1 },
+      { index: 0, parentIndex: 1 },
+      { index: 3, parentIndex: 2 },
+      { index: 4, parentIndex: -1 },
     ]);
+    const typedXml = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>Poste</name><Placemark><name>P1</name><Point><coordinates>-35.2,-5.1</coordinates></Point></Placemark></Folder><Folder><name>CTO</name><Placemark><name>C1</name><Point><coordinates>-35.2,-5.1</coordinates></Point></Placemark></Folder></Document></kml>';
+    const typed = await page.evaluate(async ({ xml, bytes }) => window.AtlasKmzImport.read(new File([new Uint8Array(bytes)], 'tipos.kmz')),
+      { xml: typedXml, bytes: Array.from(kmz(typedXml)) });
+    assert.deepEqual(typed.types, ['Poste', 'CTO']);
     console.log('KMZ/KML: estrutura, coordenadas, campos extras e arquivo invalido OK');
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });
