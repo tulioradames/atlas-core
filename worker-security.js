@@ -19,7 +19,7 @@ export default {
       const headers = new Headers(response.headers);
       Object.entries(SECURITY_HEADERS).forEach(([name, value]) => headers.set(name, value));
 
-      headers.set('Content-Security-Policy', `default-src 'self'; script-src 'self' 'sha256-kMxMkW5nJQOi0Ga839RT1kQxMOx8tXcgIsk8mbNBeRw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${backend} https://drive.google.com https://*.googleusercontent.com https://*.usercontent.google.com; connect-src 'self' ${backend} ${backendSocket} https://script.google.com https://script.googleusercontent.com; frame-src https://maps.google.com https://www.google.com https://drive.google.com https://docs.google.com https://script.google.com https://*.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; worker-src 'self' blob:`);
+      headers.set('Content-Security-Policy', `default-src 'self'; script-src 'self' 'sha256-954smKzGp4xI/uiF7gcG5aC/KDDSDCeLjOEg932DkXM='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${backend} https://drive.google.com https://*.googleusercontent.com https://*.usercontent.google.com; connect-src 'self' ${backend} ${backendSocket} https://script.google.com https://script.googleusercontent.com; frame-src https://maps.google.com https://www.google.com https://drive.google.com https://docs.google.com https://script.google.com https://*.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; worker-src 'self' blob:`);
       if (url.hostname.startsWith('SEU-WORKER-HOMOLOG.')) headers.set('X-Robots-Tag', 'noindex, noarchive');
       if (url.pathname.startsWith('/atlas-api/')) {
         headers.set('Cache-Control', 'no-store');

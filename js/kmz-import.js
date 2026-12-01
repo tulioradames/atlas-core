@@ -124,7 +124,27 @@
     return { headers, rows };
   }
 
+  function coordinateKey(value) {
+    const match = String(value || '').trim().match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
+    if (!match) return '';
+    const lat = Number(match[1]);
+    const lng = Number(match[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return '';
+    return `${lat.toFixed(6)},${lng.toFixed(6)}`;
+  }
+
+  function plan(rows, mainIndex = -1) {
+    if (mainIndex < 0) return rows.map((row, index) => ({ row, index, linked: false }));
+    const main = rows[mainIndex];
+    const key = coordinateKey(main?.['Localização']);
+    if (!key) throw new Error('Escolha um item principal com coordenada válida.');
+    return [mainIndex, ...rows.map((_, index) => index).filter((index) => index !== mainIndex)]
+      .map((index) => ({ row: rows[index], index, linked: index !== mainIndex && coordinateKey(rows[index]['Localização']) === key }));
+  }
+
   root.AtlasKmzImport = {
+    coordinateKey,
+    plan,
     async read(file) {
       const buffer = await file.arrayBuffer();
       const xml = /\.kmz$/i.test(file.name) ? await kmlFromKmz(buffer) : decoder.decode(buffer);

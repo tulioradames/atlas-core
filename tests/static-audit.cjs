@@ -107,7 +107,7 @@ assert(workerSecurity.includes("headers.set('X-Robots-Tag', 'noindex, noarchive'
 assert(workerSecurity.includes("headers.set('Cache-Control', 'no-cache, no-store, must-revalidate')"), 'Shell e service worker sem revalidacao forcada.');
 const manualScriptStart = manual.indexOf('<script>') + '<script>'.length;
 const manualScriptEnd = manual.indexOf('</script>', manualScriptStart);
-const manualScriptHash = `sha256-${crypto.createHash('sha256').update(manual.slice(manualScriptStart, manualScriptEnd)).digest('base64')}`;
+const manualScriptHash = `sha256-${crypto.createHash('sha256').update(manual.slice(manualScriptStart, manualScriptEnd).replace(/\r\n?/g, '\n')).digest('base64')}`;
 assert(manualScriptStart >= '<script>'.length && manualScriptEnd > manualScriptStart, 'Script do manual nao encontrado.');
 assert(workerSecurity.includes(`'${manualScriptHash}'`) && securityHeaders.includes(`'${manualScriptHash}'`), 'Hash CSP do manual esta desatualizado.');
 // v2.html (URL antiga do Atlas, mantida so por compatibilidade) ja teve um

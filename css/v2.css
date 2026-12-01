@@ -7317,9 +7317,11 @@ body.atlas-v2-right-dragging * {
 
 .atlas-v2-import-rollback {
   display: grid;
+  grid-column: 1 / -1;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--v2-amber) 52%, var(--v2-line));
   background: color-mix(in srgb, var(--v2-amber) 8%, var(--v2-surface));
@@ -7333,6 +7335,18 @@ body.atlas-v2-right-dragging * {
 
 .atlas-v2-import-rollback small {
   color: var(--v2-muted);
+  overflow-wrap: anywhere;
+}
+
+.atlas-v2-import-options {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.atlas-v2-import-options .atlas-v2-field,
+.atlas-v2-import-options .atlas-v2-check-row {
+  min-width: 0;
 }
 
 .atlas-v2-import-mapping {

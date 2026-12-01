@@ -63,6 +63,19 @@ function kmz(xml) {
     assert.equal(result.kml.rows[0]['Protocolo'], '123');
     assert.equal(result.kml.rows[1]['Geometria'], 'LineString');
     assert.match(result.invalid, /KMZ inválido/);
+    const grouping = await page.evaluate(() => {
+      const rows = [
+        { Nome: 'Principal', Localização: '-5.1, -35.2' },
+        { Nome: 'Filho', Localização: '-5.1000001, -35.2000001' },
+        { Nome: 'Distante', Localização: '-6, -36' },
+      ];
+      return window.AtlasKmzImport.plan(rows, 0).map(({ index, linked }) => ({ index, linked }));
+    });
+    assert.deepEqual(grouping, [
+      { index: 0, linked: false },
+      { index: 1, linked: true },
+      { index: 2, linked: false },
+    ]);
     console.log('KMZ/KML: estrutura, coordenadas, campos extras e arquivo invalido OK');
   } finally { await browser.close(); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

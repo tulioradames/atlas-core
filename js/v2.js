@@ -1,7 +1,7 @@
 (function atlasV2Official() {
   'use strict';
 
-window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
+window.__ATLAS_VERSION__ = '2.5.6 OFICIAL';
 
   // ---------------------------------------------------------------------------
   // VERSAO DOS ARQUIVOS WEB - fonte unica.
@@ -15,13 +15,22 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.5-kmz-oficial-r1';
+  const ATLAS_BUILD = '2.5.6-localizacao-oficial-r1';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
   // publicada precisa ser registrada aqui antes do deploy.
   // Ordem: mais recente primeiro.
   const CHANGELOG = [
+    {
+      version: 'V2.5.6 Oficial',
+      date: '2026-12-01',
+      notes: [
+        'Importação: o KMZ pode usar um único setor e vincular registros da mesma coordenada a um item principal escolhido.',
+        'Localização: ordenação por distância a partir de uma coordenada ou da posição do aparelho, em ambas as direções.',
+        'Interface: o histórico do último lote não corta o modal de importação.',
+      ],
+    },
     {
       version: 'V2.5.5 Oficial',
       date: '2026-12-01',
@@ -293,7 +302,7 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     {
       id: 'boards', title: 'Quadros e filtros', icon: 'table-properties',
       summary: 'Configuração e leitura dos dados do quadro.',
-      prefixes: ['Quadros:', 'Filtros:', 'Localizacao:'],
+      prefixes: ['Quadros:', 'Filtros:', 'Localizacao:', 'Localização:'],
     },
     {
       id: 'forms', title: 'Formularios publicos', icon: 'clipboard-list',
@@ -642,6 +651,7 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     // Nada disso vai para o banco: filtrar e um jeito de olhar.
     columnFilters: {},
     columnSort: {},
+    locationSort: null,
     columnMenu: null,
     workFilter: '',
     expandedWorkSectors: new Set(),
@@ -4526,7 +4536,7 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
   }
 
   function authVersion() {
-    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.5 Oficial';
+    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.6 Oficial';
   }
 
   function authFeatureList() {
@@ -7714,6 +7724,20 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
   }
 
   function sortRowsByColumn(boardEntry, escopo, linhas) {
+    const distanceSort = runtime.locationSort;
+    if (distanceSort?.boardId === boardEntry.id) {
+      const columnEntry = boardEntry.columns.find((entry) => entry.id === distanceSort.columnId && entry.type === 'location');
+      if (columnEntry) return [...linhas].sort((a, b) => {
+        const pointA = locationCoordinates(a.values?.[columnEntry.id]);
+        const pointB = locationCoordinates(b.values?.[columnEntry.id]);
+        if (!pointA && !pointB) return 0;
+        if (!pointA) return 1;
+        if (!pointB) return -1;
+        const distanceA = locationDistanceKm(distanceSort.origin, pointA);
+        const distanceB = locationDistanceKm(distanceSort.origin, pointB);
+        return (distanceA - distanceB) * (distanceSort.dir === 'far' ? -1 : 1);
+      });
+    }
     const ordem = runtime.columnSort?.[escopo];
     if (!ordem) return linhas;
     const columnEntry = boardEntry.columns.find((entry) => entry.id === ordem.columnId);
@@ -7750,10 +7774,12 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     Object.keys(runtime.columnSort || {}).forEach((chave) => {
       if (chave.startsWith(prefixo)) total += 1;
     });
+    if (runtime.locationSort?.boardId === boardEntry?.id) total += 1;
     return total;
   }
 
   function clearBoardColumnFilters(boardEntry) {
+    if (runtime.locationSort?.boardId === boardEntry?.id) runtime.locationSort = null;
     const prefixo = `${String(boardEntry?.id || '')}::`;
     Object.keys(runtime.columnFilters || {}).forEach((chave) => {
       if (chave.startsWith(prefixo)) delete runtime.columnFilters[chave];
@@ -8983,6 +9009,57 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     const lng = Number(match[2].replace(',', '.'));
     return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
       ? { lat, lng } : null;
+  }
+
+  function locationDistanceKm(origin, point) {
+    const radians = Math.PI / 180;
+    const deltaLat = (point.lat - origin.lat) * radians;
+    const deltaLng = (point.lng - origin.lng) * radians;
+    const arc = Math.sin(deltaLat / 2) ** 2
+      + Math.cos(origin.lat * radians) * Math.cos(point.lat * radians) * Math.sin(deltaLng / 2) ** 2;
+    return 12742 * Math.asin(Math.min(1, Math.sqrt(arc)));
+  }
+
+  function openLocationSortModal() {
+    const context = findBoard();
+    const columns = context?.board?.columns.filter((entry) => entry.type === 'location') || [];
+    if (!columns.length) {
+      context?.board?.groups.forEach((entry) => entry.items.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
+      saveData('Itens ordenados');
+      render();
+      return;
+    }
+    const current = runtime.locationSort?.boardId === context.board.id ? runtime.locationSort : null;
+    openModal({
+      title: 'Ordenar por distância',
+      subtitle: 'A ordem muda apenas nesta visualização; os registros não são alterados.',
+      body: `<form id="atlas-v2-location-sort-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Coluna de localização</span><select name="columnId">${columns.map((entry) => `<option value="${attr(entry.id)}" ${entry.id === current?.columnId ? 'selected' : ''}>${escapeHtml(entry.name)}</option>`).join('')}</select></label><label class="atlas-v2-field is-wide"><span>Coordenada de referência</span><input name="reference" placeholder="Latitude, longitude" value="${attr(current ? `${current.origin.lat}, ${current.origin.lng}` : '')}" required><small>Digite as coordenadas ou use a posição do aparelho.</small></label><button class="atlas-v2-button atlas-v2-button-quiet is-wide" type="button" data-action="location-sort-current"><i data-lucide="locate-fixed"></i>Usar minha localização</button><label class="atlas-v2-field is-wide"><span>Ordem</span><select name="direction"><option value="near" ${current?.dir !== 'far' ? 'selected' : ''}>Mais perto primeiro</option><option value="far" ${current?.dir === 'far' ? 'selected' : ''}>Mais distante primeiro</option></select></label></form>`,
+      actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="location-sort-clear">Limpar ordem</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-location-sort-form">Ordenar</button>`,
+    });
+  }
+
+  function useCurrentLocationForSort() {
+    if (!navigator.geolocation) return toast('A geolocalização não está disponível neste aparelho.', true);
+    navigator.geolocation.getCurrentPosition((position) => {
+      const field = document.querySelector('#atlas-v2-location-sort-form [name="reference"]');
+      if (field) field.value = `${position.coords.latitude.toFixed(6)}, ${position.coords.longitude.toFixed(6)}`;
+    }, () => toast('Não foi possível obter a localização. Digite as coordenadas.', true),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  }
+
+  function submitLocationSort(form) {
+    const context = findBoard();
+    if (!context) return;
+    const data = new FormData(form);
+    const columnId = String(data.get('columnId') || '');
+    const origin = locationCoordinates(data.get('reference'));
+    if (!context.board.columns.some((entry) => entry.id === columnId && entry.type === 'location') || !origin) {
+      toast('Informe uma latitude e longitude válidas.', true);
+      return;
+    }
+    runtime.locationSort = { boardId: context.board.id, columnId, origin, dir: data.get('direction') === 'far' ? 'far' : 'near' };
+    closeOverlay();
+    render();
   }
 
   function locationMapUrl(coordinates, embed = true) {
@@ -13379,6 +13456,9 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
           inferredTypes,
           availableSheets: ['KML'],
           skipDuplicates: Boolean(formData.get('skipDuplicates')),
+          geographic: true,
+          sameGroup: true,
+          mainIndex: -1,
         };
         clearOperationProgress();
         openImportPreview();
@@ -13470,6 +13550,12 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
       body: `<div class="atlas-v2-import-summary"><div><i data-lucide="sheet"></i><span><strong>${preview.headers.length}</strong><small>colunas detectadas</small></span></div><div><i data-lucide="rows-3"></i><span><strong>${preview.rows.length}</strong><small>linhas válidas</small></span></div><div><i data-lucide="copy-check"></i><span><strong>${duplicateCount}</strong><small>possíveis duplicados</small></span></div></div><form id="atlas-v2-import-confirm-form"><div class="atlas-v2-import-mapping">${preview.headers.map((header) => `<label><span><strong>${escapeHtml(header)}</strong><small>${escapeHtml(String(preview.rows[0]?.[header] ?? '').slice(0, 60))} · ${escapeHtml(COLUMN_TYPES[preview.inferredTypes[header]]?.label || preview.inferredTypes[header])}</small></span><i data-lucide="arrow-right"></i><select name="map:${attr(header)}">${importMappingOptions(context, header, preview.mapping[header], preview.inferredTypes[header])}</select></label>`).join('')}</div><div class="atlas-v2-import-sample"><strong>Prévia do que foi lido</strong><div><table><thead><tr>${preview.headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${samples.map((row) => `<tr>${preview.headers.map((header) => `<td>${escapeHtml(String(row[header] ?? '').slice(0, 80))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div><label class="atlas-v2-check-row"><input name="skipDuplicates" type="checkbox" ${preview.skipDuplicates ? 'checked' : ''}><span><strong>Ignorar ${duplicateCount} possível(is) duplicado(s)</strong><small>Revise o mapeamento acima antes de confirmar.</small></span></label></form>`,
       actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="import">Voltar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-import-confirm-form"><i data-lucide="file-check-2"></i>Confirmar importação</button>`,
     });
+    if (preview.geographic) {
+      const candidates = preview.rows.map((row, index) => ({ row, index }))
+        .filter(({ row }) => window.AtlasKmzImport.coordinateKey(row['Localização']));
+      document.getElementById('atlas-v2-import-confirm-form')?.insertAdjacentHTML('afterbegin',
+        `<div class="atlas-v2-import-options"><label class="atlas-v2-check-row"><input name="sameGroup" type="checkbox" ${preview.sameGroup ? 'checked' : ''}><span><strong>Importar tudo no mesmo setor</strong><small>Ignora as pastas do KMZ e usa o setor escolhido antes da análise.</small></span></label><label class="atlas-v2-field"><span>Item principal</span><select name="mainIndex"><option value="-1">Nenhum; manter a hierarquia do KMZ</option>${candidates.map(({ row, index }) => `<option value="${index}" ${index === preview.mainIndex ? 'selected' : ''}>${escapeHtml(String(row.Nome || `Item ${index + 1}`).slice(0, 80))} · ${escapeHtml(row['Localização'])}</option>`).join('')}</select><small>Registros na mesma coordenada serão subitens. Requer um único setor.</small></label></div>`);
+    }
     // Liga a protecao contra fechamento acidental (Esc, clique fora, botao X).
     runtime.importReviewOpen = true;
     runtime.importDiscardOpen = false;
@@ -13552,9 +13638,6 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     const context = findBoard();
     const preview = runtime.importPreview;
     if (!context || !preview) return;
-    // A revisao foi concluida pelo caminho normal: nao ha mais o que proteger.
-    runtime.importReviewOpen = false;
-    runtime.importDiscardOpen = false;
     const fallbackGroup = context.board.groups.find((entry) => entry.id === preview.groupId);
     if (!fallbackGroup) return toast('O grupo de destino não está mais disponível.', true);
     const data = new FormData(form);
@@ -13563,6 +13646,24 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     const nameHeader = preview.headers.find((header) => mapping[header] === '__name__') || preview.headers[0];
     const groupHeader = preview.headers.find((header) => mapping[header] === '__group__');
     const parentHeader = preview.headers.find((header) => mapping[header] === '__parent__');
+    const sameGroup = preview.geographic && Boolean(data.get('sameGroup'));
+    const mainIndex = preview.geographic ? Number(data.get('mainIndex') ?? -1) : -1;
+    if (!Number.isInteger(mainIndex) || mainIndex >= preview.rows.length || mainIndex < -1) {
+      return toast('O item principal selecionado não está disponível.', true);
+    }
+    if (mainIndex >= 0 && !sameGroup) return toast('Ative um único setor para vincular subitens ao item principal.', true);
+    let importRows;
+    try {
+      importRows = preview.geographic ? window.AtlasKmzImport.plan(preview.rows, mainIndex)
+        : preview.rows.map((row, index) => ({ row, index, linked: false }));
+    } catch (error) { return toast(error.message, true); }
+    const skipDuplicates = Boolean(data.get('skipDuplicates'));
+    const mainName = mainIndex >= 0 ? String(preview.rows[mainIndex][nameHeader] || 'Item importado').trim() : '';
+    if (mainIndex >= 0 && skipDuplicates && fallbackGroup.items.some((entry) => normalizeSearchText(entry.name) === normalizeSearchText(mainName))) {
+      return toast('O item principal já existe neste setor. Desmarque duplicados ou escolha outro item.', true);
+    }
+    runtime.importReviewOpen = false;
+    runtime.importDiscardOpen = false;
     const initialGroupCount = context.board.groups.length;
     const createdColumnIds = [];
     preview.headers.forEach((header) => {
@@ -13585,17 +13686,17 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     // item com o mesmo nome em qualquer outro grupo.
     const existingNames = new Set(flatBoardItems(context.board)
       .map((entry) => importDuplicateKey(entry.group?.id || '', entry.parent?.name || '', entry.item.name)));
-    const skipDuplicates = Boolean(data.get('skipDuplicates'));
     const createdIds = [];
     const importedParents = new Map();
     const groupIdsBeforeImport = new Set(context.board.groups.map((entry) => entry.id));
     let skipped = 0;
     closeOverlay();
-    setOperationProgress('Organizando dados da planilha', 5, `0 de ${preview.rows.length}`);
-    preview.rows.forEach((row, rowIndex) => {
+    setOperationProgress('Organizando dados do arquivo', 5, `0 de ${preview.rows.length}`);
+    importRows.forEach(({ row, index, linked }, rowIndex) => {
       const name = String(row[nameHeader] || 'Item importado').trim() || 'Item importado';
-      const groupValue = groupHeader ? row[groupHeader] : '';
-      const parentName = parentHeader ? String(row[parentHeader] ?? '').trim() : '';
+      const groupValue = sameGroup ? '' : groupHeader ? row[groupHeader] : '';
+      const parentName = index === mainIndex ? '' : linked ? mainName
+        : parentHeader ? String(row[parentHeader] ?? '').trim() : '';
       // Localizar o grupo sem criar: se a linha for ignorada como duplicada, um
       // grupo novo nao deve ficar para tras vazio.
       const existingTarget = importGroupForValue(context.board, fallbackGroup, groupValue, { create: false });
@@ -13635,7 +13736,7 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
       }
       createdIds.push(newItem.id);
       existingNames.add(duplicateKey);
-      setOperationProgress('Organizando dados da planilha', 8 + ((rowIndex + 1) / preview.rows.length) * 42, `${rowIndex + 1} de ${preview.rows.length}`);
+      setOperationProgress('Organizando dados do arquivo', 8 + ((rowIndex + 1) / preview.rows.length) * 42, `${rowIndex + 1} de ${preview.rows.length}`);
     });
     // Grupos criados automaticamente durante esta importacao, para que o
     // "desfazer lote" tambem possa remove-los quando ficarem vazios.
@@ -14592,6 +14693,8 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
         render();
       },
       'capture-location': () => captureCurrentLocation(target.dataset.itemId, target.dataset.columnId),
+      'location-sort-current': useCurrentLocationForSort,
+      'location-sort-clear': () => { runtime.locationSort = null; closeOverlay(); render(); },
       'open-location-map': () => openLocationMap(target.dataset.itemId, target.dataset.columnId),
       'dashboard-config': openDashboardBuilder,
       'dashboard-remove-widget': () => removeDashboardWidget(target.dataset.widgetId),
@@ -14801,6 +14904,7 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
       'column-menu-sort': () => {
         const estado = runtime.columnMenu;
         if (!estado) return;
+        runtime.locationSort = null;
         const dir = target.dataset.dir === 'desc' ? 'desc' : 'asc';
         const atual = runtime.columnSort[estado.escopo];
         // Clicar na ordem que ja esta ativa desfaz: e o unico jeito de voltar a
@@ -14837,10 +14941,7 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
         closeColumnMenu();
         render();
       },
-      'sort': () => {
-        context.board.groups.forEach((groupEntry) => groupEntry.items.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
-        saveData('Itens ordenados'); render();
-      },
+      'sort': openLocationSortModal,
       'fullscreen': () => {
         if (!document.fullscreenElement) document.documentElement.requestFullscreen?.(); else document.exitFullscreen?.();
       },
@@ -14912,6 +15013,14 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     }
     if (runtime.importPreview && target.name === 'skipDuplicates' && runtime.importReviewOpen) {
       runtime.importPreview.skipDuplicates = Boolean(target.checked);
+      return;
+    }
+    if (runtime.importPreview?.geographic && runtime.importReviewOpen && target.name === 'sameGroup') {
+      runtime.importPreview.sameGroup = Boolean(target.checked);
+      return;
+    }
+    if (runtime.importPreview?.geographic && runtime.importReviewOpen && target.name === 'mainIndex') {
+      runtime.importPreview.mainIndex = Number(target.value);
       return;
     }
     if (target.matches('input[name="create-type"]')) {
@@ -15210,6 +15319,7 @@ window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
     if (form.id === 'atlas-v2-board-settings-form') submitBoardSettings(form);
     if (form.id === 'atlas-v2-import-form') submitImport(form);
     if (form.id === 'atlas-v2-import-confirm-form') confirmImport(form);
+    if (form.id === 'atlas-v2-location-sort-form') submitLocationSort(form);
     if (form.id === 'atlas-v2-bulk-edit-form') submitBulkEdit(form);
     if (form.id === 'atlas-v2-cross-board-move-form') { void submitCrossBoardMove(form); }
     if (form.id === 'atlas-v2-dashboard-widget-form') submitDashboardWidget(form);

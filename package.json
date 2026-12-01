@@ -1,8 +1,8 @@
 {
   "name": "atlas-core",
-  "version": "2.5.5",
+  "version": "2.5.6",
   "private": true,
-  "description": "Atlas V2.5.5 Oficial - importacao de KML e KMZ",
+  "description": "Atlas V2.5.6 Oficial - importacao KMZ e ordenacao geografica",
   "scripts": {
     "check:js": "node --check js/v2.js",
     "test": "node tests/static-audit.cjs",

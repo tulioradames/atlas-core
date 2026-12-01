@@ -20,4 +20,19 @@ const url = new URL(sandbox.url(sandbox.parse('-7.12,-35.88')));
 assert.equal(url.hostname, 'maps.google.com');
 assert.equal(url.searchParams.get('q'), '-7.12,-35.88');
 assert.equal(url.searchParams.get('output'), 'embed');
+const sortStart = source.indexOf('  function sortRowsByColumn(');
+const sortEnd = source.indexOf('  function scopeFilterCount(', sortStart);
+assert.ok(sortStart > 0 && sortEnd > sortStart);
+sandbox.runtime = { locationSort: { boardId: 'board', columnId: 'geo', origin: { lat: 0, lng: 0 }, dir: 'near' }, columnSort: {} };
+vm.runInNewContext(source.slice(sortStart, sortEnd) + '\nthis.sort = sortRowsByColumn;', sandbox);
+const board = { id: 'board', columns: [{ id: 'geo', type: 'location' }] };
+const rows = [
+  { name: 'longe', values: { geo: '0, 2' } },
+  { name: 'sem local', values: { geo: '' } },
+  { name: 'perto', values: { geo: '0, 0.5' } },
+];
+assert.equal(sandbox.sort(board, 'scope', rows).map((row) => row.name).join(','), 'perto,longe,sem local');
+sandbox.runtime.locationSort.dir = 'far';
+assert.equal(sandbox.sort(board, 'scope', rows).map((row) => row.name).join(','), 'longe,perto,sem local');
+assert.equal(rows[0].name, 'longe', 'A ordem da tabela nao deve alterar os dados salvos.');
 console.log('PASS localizacao: coordenadas, limites, zero, texto legado e URL segura');

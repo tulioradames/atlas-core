@@ -413,7 +413,7 @@ try {
         await page.setInputFiles('#atlas-v2-import-form input[name="file"]', {
           name: 'estrutura.kml',
           mimeType: 'application/vnd.google-earth.kml+xml',
-          buffer: Buffer.from('<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>Expansao</name><Placemark><name>Local de teste</name><Point><coordinates>-35.2,-5.1,0</coordinates></Point></Placemark></Folder></Document></kml>'),
+          buffer: Buffer.from('<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>Expansao</name><Placemark><name>Local de teste</name><Point><coordinates>-35.2,-5.1,0</coordinates></Point></Placemark></Folder><Folder><name>Outra pasta</name><Placemark><name>Mesmo local</name><Point><coordinates>-35.2,-5.1,0</coordinates></Point></Placemark><Placemark><name>Local distante</name><Point><coordinates>-36,-6,0</coordinates></Point></Placemark></Folder></Document></kml>'),
         });
         await page.locator('button[form="atlas-v2-import-form"]').click();
         await page.waitForSelector('#atlas-v2-import-confirm-form');
@@ -421,9 +421,44 @@ try {
         if (!kmlPreview.includes('Local de teste') || !kmlPreview.includes('-5.1, -35.2') || !kmlPreview.includes('Expansao')) {
           throw new Error(`Previa KML incompleta: ${kmlPreview.slice(0, 500)}`);
         }
+        if (!await page.locator('#atlas-v2-import-confirm-form [name="sameGroup"]').isChecked()
+          || !await page.locator('#atlas-v2-import-confirm-form [name="mainIndex"] option[value="0"]').count()) {
+          throw new Error('Opcoes de setor unico e item principal ausentes na previa KML.');
+        }
+        await page.locator('#atlas-v2-import-confirm-form [name="mainIndex"]').selectOption('0');
+        await page.locator('button[form="atlas-v2-import-confirm-form"]').click();
+        await page.waitForSelector('.atlas-v2-item-row.is-subitem [data-item-name][value="Mesmo local"]');
+        const parentAndChild = await page.evaluate(() => ({
+          parent: Boolean(document.querySelector('.atlas-v2-item-row:not(.is-subitem) [data-item-name][value="Local de teste"]')),
+          child: Boolean(document.querySelector('.atlas-v2-item-row.is-subitem [data-item-name][value="Mesmo local"]')),
+          folderGroup: [...document.querySelectorAll('.atlas-v2-group-head')].some((entry) => entry.textContent.includes('Outra pasta')),
+        }));
+        if (!parentAndChild.parent || !parentAndChild.child || parentAndChild.folderGroup) {
+          throw new Error(`Agrupamento do KMZ incorreto: ${JSON.stringify(parentAndChild)}`);
+        }
+        await page.locator('.atlas-v2-toolbar-main [data-action="sort"]').click();
+        await page.waitForSelector('#atlas-v2-location-sort-form');
+        await page.locator('#atlas-v2-location-sort-form [name="reference"]').fill('-5.1, -35.2');
+        await page.locator('#atlas-v2-location-sort-form [name="direction"]').selectOption('far');
+        await page.locator('button[form="atlas-v2-location-sort-form"]').click();
+        const sortedNames = await page.locator('.atlas-v2-item-row:not(.is-subitem) [data-item-name]').evaluateAll((entries) => entries.map((entry) => entry.value));
+        if (sortedNames.indexOf('Local distante') < 0 || sortedNames.indexOf('Local distante') > sortedNames.indexOf('Local de teste')) {
+          throw new Error(`Ordenacao por distancia incorreta: ${sortedNames.join(', ')}`);
+        }
+        await page.locator('[data-action="clear-board-filters"]').click();
+        await page.setViewportSize({ width: 590, height: 900 });
+        await page.locator('.atlas-v2-toolbar-main [data-action="import"]').click();
+        const importLayout = await page.evaluate(() => {
+          const modal = document.querySelector('.atlas-v2-modal');
+          const rollback = modal?.querySelector('.atlas-v2-import-rollback');
+          return { overflow: modal.scrollWidth - modal.clientWidth, rollback: Boolean(rollback),
+            rollbackWidth: rollback?.getBoundingClientRect().width, modalWidth: modal?.getBoundingClientRect().width };
+        });
+        if (importLayout.overflow > 1 || !importLayout.rollback || importLayout.rollbackWidth > importLayout.modalWidth) {
+          throw new Error(`Modal de importacao cortado: ${JSON.stringify(importLayout)}`);
+        }
         await page.locator('[data-action="close-overlay"]').first().click();
-        await page.locator('[data-action="import-discard"]').click();
-        await page.waitForSelector('#atlas-v2-import-confirm-form', { state: 'detached' });
+        await page.setViewportSize({ width: 1440, height: 900 });
 
         const sourceMoveState = await page.evaluate(() => ({
           boardId: document.querySelector('[data-board-id]')?.dataset.boardId || '',
