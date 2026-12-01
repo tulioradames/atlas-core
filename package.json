@@ -1,8 +1,8 @@
 {
   "name": "atlas-core",
-  "version": "2.5.4",
+  "version": "2.5.5",
   "private": true,
-  "description": "Atlas V2.5.4 Oficial - formularios com subelementos por link",
+  "description": "Atlas V2.5.5 Oficial - importacao de KML e KMZ",
   "scripts": {
     "check:js": "node --check js/v2.js",
     "test": "node tests/static-audit.cjs",
@@ -11,6 +11,7 @@
     "test:realtime": "node tests/realtime-flush-unit.cjs",
     "test:bootstrap-timeout": "node tests/bootstrap-timeout-unit.cjs",
     "test:browser": "node tests/browser-smoke.cjs",
+    "test:kmz": "node tests/kmz-import-unit.cjs",
     "test:versions": "node tests/attachment-versions-unit.cjs",
     "test:chat": "node tests/chat-elemento-unit.cjs",
     "test:drive-versoes": "node tests/drive-versao-automatica-unit.cjs",

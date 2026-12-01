@@ -368,6 +368,20 @@ $multipart = New-Object System.Net.Http.MultipartFormDataContent
 $metaPart = New-Object System.Net.Http.StringContent($metadataJson, [System.Text.Encoding]::UTF8, "application/json")
 $multipart.Add($metaPart, "metadata")
 $workerSource = [System.IO.File]::ReadAllText($WorkerModulePath)
+$workerTemplates = @{
+  'SEU-WORKER-HOMOLOG.' = "$($presets.homolog.ScriptName)."
+  'https://homolog.seu-backend.exemplo.com.br' = $presets.homolog.Backend
+  'https://seu-backend.exemplo.com.br' = $presets.producao.Backend
+}
+foreach ($template in $workerTemplates.Keys) {
+  if (-not $workerSource.Contains($template)) {
+    throw "Marcador obrigatorio ausente no modulo de seguranca: $template"
+  }
+  $workerSource = $workerSource.Replace($template, $workerTemplates[$template])
+}
+if ($Target -eq 'homolog' -and -not $workerSource.Contains("url.hostname.startsWith('$($presets.homolog.ScriptName).')")) {
+  throw 'O modulo de homologacao nao ativou o bloqueio de indexacao.'
+}
 $workerPart = New-Object System.Net.Http.StringContent($workerSource, [System.Text.Encoding]::UTF8, "application/javascript+module")
 $multipart.Add($workerPart, $WorkerModuleName, $WorkerModuleName)
 

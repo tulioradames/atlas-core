@@ -1,7 +1,7 @@
 (function atlasV2Official() {
   'use strict';
 
-window.__ATLAS_VERSION__ = '2.5.4 OFICIAL';
+window.__ATLAS_VERSION__ = '2.5.5 OFICIAL';
 
   // ---------------------------------------------------------------------------
   // VERSAO DOS ARQUIVOS WEB - fonte unica.
@@ -15,13 +15,20 @@ window.__ATLAS_VERSION__ = '2.5.4 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.4-subitems-oficial-r1';
+  const ATLAS_BUILD = '2.5.5-kmz-oficial-r1';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
   // publicada precisa ser registrada aqui antes do deploy.
   // Ordem: mais recente primeiro.
   const CHANGELOG = [
+    {
+      version: 'V2.5.5 Oficial',
+      date: '2026-12-01',
+      notes: [
+        'Importação: KML e KMZ agora identificam pastas, registros, coordenadas, geometria e dados adicionais para revisão antes de criar itens.',
+      ],
+    },
     {
       version: 'V2.5.4 Oficial',
       date: '2026-12-01',
@@ -298,7 +305,7 @@ window.__ATLAS_VERSION__ = '2.5.4 OFICIAL';
       title: 'Arquivos e versões',
       icon: 'files',
       summary: 'Histórico, visualização e controle dos documentos.',
-      prefixes: ['Arquivos:', 'Campos de arquivo', 'O visualizador', 'Cada versão', 'O limite de 12 arquivos', 'Armazenamento no servidor:'],
+      prefixes: ['Arquivos:', 'Importação:', 'Campos de arquivo', 'O visualizador', 'Cada versão', 'O limite de 12 arquivos', 'Armazenamento no servidor:'],
     },
     {
       id: 'chat',
@@ -4519,7 +4526,7 @@ window.__ATLAS_VERSION__ = '2.5.4 OFICIAL';
   }
 
   function authVersion() {
-    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.4 Oficial';
+    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.5 Oficial';
   }
 
   function authFeatureList() {
@@ -13233,8 +13240,8 @@ window.__ATLAS_VERSION__ = '2.5.4 OFICIAL';
     const reversibleBatch = [...batches].reverse().find((entry) => !entry.rolledBackAt && Array.isArray(entry.itemIds) && entry.itemIds.length);
     openModal({
       title: 'Importador universal',
-      subtitle: 'O Atlas identifica a aba, o cabeçalho, os tipos de dados e a hierarquia antes de importar.',
-      body: `<form id="atlas-v2-import-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Planilha</span><input name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.ods" required><small>CSV, Excel ou OpenDocument · até 15 MB e 5.000 registros</small></label><label class="atlas-v2-field is-wide"><span>Grupo padrão</span><select name="groupId">${context.board.groups.map((entry) => `<option value="${attr(entry.id)}">${escapeHtml(entry.name)}</option>`).join('')}</select><small>Será usado quando a planilha não tiver uma coluna de grupo ou setor.</small></label><label class="atlas-v2-check-row is-wide"><input name="skipDuplicates" type="checkbox" checked><span><strong>Ignorar possíveis duplicados</strong><small>Compara nome, grupo e elemento pai antes de criar o registro.</small></span></label>${reversibleBatch ? `<div class="atlas-v2-import-rollback is-wide"><i data-lucide="history"></i><span><strong>Último lote: ${escapeHtml(reversibleBatch.fileName || 'Importação')}</strong><small>${reversibleBatch.itemIds.length} registro(s) importado(s) em ${formatDateTime(reversibleBatch.createdAt)}</small></span><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="rollback-import" data-batch-id="${attr(reversibleBatch.id)}"><i data-lucide="undo-2"></i>Desfazer lote</button></div>` : ''}</form>`,
+      subtitle: 'O Atlas identifica colunas, grupos e hierarquia antes de importar.',
+      body: `<form id="atlas-v2-import-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Planilha ou KMZ</span><input name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.ods,.kmz,.kml" required><small>CSV, Excel, OpenDocument, KML ou KMZ · até 15 MB e 5.000 registros</small></label><label class="atlas-v2-field is-wide"><span>Grupo padrão</span><select name="groupId">${context.board.groups.map((entry) => `<option value="${attr(entry.id)}">${escapeHtml(entry.name)}</option>`).join('')}</select><small>Usado quando o arquivo não tiver pasta, grupo ou setor.</small></label><label class="atlas-v2-check-row is-wide"><input name="skipDuplicates" type="checkbox" checked><span><strong>Ignorar possíveis duplicados</strong><small>Compara nome, grupo e elemento pai antes de criar o registro.</small></span></label>${reversibleBatch ? `<div class="atlas-v2-import-rollback is-wide"><i data-lucide="history"></i><span><strong>Último lote: ${escapeHtml(reversibleBatch.fileName || 'Importação')}</strong><small>${reversibleBatch.itemIds.length} registro(s) importado(s) em ${formatDateTime(reversibleBatch.createdAt)}</small></span><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="rollback-import" data-batch-id="${attr(reversibleBatch.id)}"><i data-lucide="undo-2"></i>Desfazer lote</button></div>` : ''}</form>`,
       actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="close-overlay">Cancelar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-import-form"><i data-lucide="scan-search"></i>Analisar arquivo</button>`,
     });
   }
@@ -13346,8 +13353,37 @@ window.__ATLAS_VERSION__ = '2.5.4 OFICIAL';
     const groupId = formData.get('groupId');
     if (!(file instanceof File) || !file.size) return;
     try {
-      setOperationProgress('Lendo planilha', 5, file.name);
-      if (file.size > 15 * 1024 * 1024) throw new Error('A planilha ultrapassa o limite de 15 MB.');
+      setOperationProgress('Lendo arquivo', 5, file.name);
+      if (file.size > 15 * 1024 * 1024) throw new Error('O arquivo ultrapassa o limite de 15 MB.');
+      const geographic = /\.(kmz|kml)$/i.test(file.name);
+      if (geographic) {
+        await loadAssetScript(`./js/kmz-import.js?v=${ATLAS_BUILD}`, () => Boolean(window.AtlasKmzImport?.read));
+        const parsed = await window.AtlasKmzImport.read(file);
+        const context = findBoard();
+        const target = context?.board?.groups.find((entry) => entry.id === groupId);
+        if (!target) throw new Error('O grupo de destino não está mais disponível.');
+        const inferredTypes = {};
+        const mapping = {};
+        parsed.headers.forEach((header, index) => {
+          inferredTypes[header] = inferImportType(header, parsed.rows);
+          mapping[header] = autoImportMapping(context, header, index, inferredTypes[header]);
+        });
+        runtime.importPreview = {
+          fileName: file.name,
+          groupId: String(groupId),
+          sheetName: 'KML',
+          headerRow: 1,
+          rows: parsed.rows,
+          headers: parsed.headers,
+          mapping,
+          inferredTypes,
+          availableSheets: ['KML'],
+          skipDuplicates: Boolean(formData.get('skipDuplicates')),
+        };
+        clearOperationProgress();
+        openImportPreview();
+        return;
+      }
       await loadAssetScript('./assets/vendor/xlsx.full.min.js', () => Boolean(window.XLSX?.read && window.XLSX?.utils));
       if (!window.XLSX?.read || !window.XLSX?.utils) throw new Error('O leitor seguro de planilhas não foi carregado.');
       const buffer = await file.arrayBuffer();

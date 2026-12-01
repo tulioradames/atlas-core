@@ -409,6 +409,22 @@ try {
         await page.locator('[data-action="import-discard"]').click();
         await page.waitForSelector('#atlas-v2-import-confirm-form', { state: 'detached' });
 
+        await page.locator('.atlas-v2-toolbar-main [data-action="import"]').click();
+        await page.setInputFiles('#atlas-v2-import-form input[name="file"]', {
+          name: 'estrutura.kml',
+          mimeType: 'application/vnd.google-earth.kml+xml',
+          buffer: Buffer.from('<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>Expansao</name><Placemark><name>Local de teste</name><Point><coordinates>-35.2,-5.1,0</coordinates></Point></Placemark></Folder></Document></kml>'),
+        });
+        await page.locator('button[form="atlas-v2-import-form"]').click();
+        await page.waitForSelector('#atlas-v2-import-confirm-form');
+        const kmlPreview = await page.locator('.atlas-v2-modal').innerText();
+        if (!kmlPreview.includes('Local de teste') || !kmlPreview.includes('-5.1, -35.2') || !kmlPreview.includes('Expansao')) {
+          throw new Error(`Previa KML incompleta: ${kmlPreview.slice(0, 500)}`);
+        }
+        await page.locator('[data-action="close-overlay"]').first().click();
+        await page.locator('[data-action="import-discard"]').click();
+        await page.waitForSelector('#atlas-v2-import-confirm-form', { state: 'detached' });
+
         const sourceMoveState = await page.evaluate(() => ({
           boardId: document.querySelector('[data-board-id]')?.dataset.boardId || '',
           itemId: document.querySelector('.atlas-v2-item-row')?.dataset.itemId || '',
