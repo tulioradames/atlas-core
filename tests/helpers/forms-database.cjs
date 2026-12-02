@@ -65,6 +65,9 @@ async function formsDatabase() {
   const subitemsMigration=fs.readFileSync(path.join(root,'supabase/ATLAS_V2_5_4_FORMULARIOS_SUBELEMENTOS.sql'),'utf8');
   await db.exec(subitemsMigration);
   await db.exec(subitemsMigration);
+  const managedMigration=fs.readFileSync(path.join(root,'supabase/ATLAS_V2_5_6_2_FORMULARIOS_ELEMENTOS.sql'),'utf8');
+  await db.exec(managedMigration);
+  await db.exec(managedMigration);
   async function rpc(name,parameters,role='service_role',uid=null) {
     const allowed=new Set(['atlas_v2_save_public_form','atlas_v2_close_public_form','atlas_v2_public_form_counts','atlas_v2_public_form_definition','atlas_v2_submit_public_form','atlas_v2_public_form_image_metadata','atlas_v2_public_form_submission_status','atlas_v2_form_image_cleanup_candidates','atlas_v2_finalize_form_image_cleanup','atlas_v2_delete_form_images']);
     if(!allowed.has(name))throw new Error('Unexpected RPC');

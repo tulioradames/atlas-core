@@ -37,19 +37,6 @@
     document.getElementById('form-progress-bar').value = normalized;
     document.getElementById('form-progress-value').textContent = `${normalized}%`;
   }
-  function updateSubitemAction(form) {
-    const action = form.querySelector('[name="__action__"]:checked')?.value;
-    if (!action) return;
-    form.querySelectorAll('[data-subitem-action]').forEach((section) => {
-      const active = section.dataset.subitemAction === action;
-      section.hidden = !active;
-      section.querySelectorAll('input, select').forEach((control) => { control.disabled = !active; });
-    });
-    form.querySelectorAll('#form-questions > .form-question input, #form-questions > .form-question select, #form-questions > .form-question textarea').forEach((control) => {
-      if (control.dataset.requiredOnCreate === undefined) control.dataset.requiredOnCreate = String(control.required);
-      control.required = action === 'create' && control.dataset.requiredOnCreate === 'true';
-    });
-  }
   try {
     if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Confira o link recebido.');
     definition = await api('GET');
@@ -57,7 +44,7 @@
     document.getElementById('form-title').textContent = definition.title;
     document.getElementById('form-description').textContent = definition.description;
     document.getElementById('form-questions').innerHTML = AtlasFormCore.markup(definition);
-    updateSubitemAction(document.getElementById('public-form'));
+    AtlasFormCore.applyAction(document.getElementById('public-form'));
     show('form-loading', false); show('form-content', true);
   } catch (error) {
     show('form-loading', false); show('form-unavailable', true);
@@ -65,7 +52,7 @@
     return;
   }
   document.getElementById('public-form').addEventListener('change', (event) => {
-    if (event.target.name === '__action__') updateSubitemAction(event.currentTarget);
+    if (event.target.name === '__action__') AtlasFormCore.applyAction(event.currentTarget);
   });
   document.getElementById('public-form').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -91,7 +78,7 @@
   });
   document.getElementById('form-again').addEventListener('click', () => {
     document.getElementById('public-form').reset(); requestId = crypto.randomUUID(); progress(0); show('form-progress', false);
-    updateSubitemAction(document.getElementById('public-form'));
+    AtlasFormCore.applyAction(document.getElementById('public-form'));
     show('form-success', false); show('form-content', true);
     document.querySelector('[name="__name__"], [name="__target__"]')?.focus();
   });

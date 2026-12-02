@@ -20,6 +20,13 @@ h1 { font-size: 28px; line-height: 1.25; margin: 0 0 12px; overflow-wrap: anywhe
 .form-target-option span { display: grid; min-width: 0; }
 .form-target-option small { color: var(--form-muted); font-size: 12px; }
 .form-target-option strong { overflow-wrap: anywhere; }
+.form-target-option:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+.form-action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.form-step { min-width: 0; margin: 0 0 28px; padding: 0 0 22px; border: 0; border-bottom: 1px solid var(--form-line); }
+.form-step legend, .form-step h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-size: 17px; font-weight: 700; line-height: 1.3; }
+.form-step-number { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 4px; background: color-mix(in srgb, var(--form-accent) 12%, var(--form-surface)); color: var(--form-accent); font-size: 13px; }
+.form-record-step .form-question:last-child, .form-data-step .form-question:last-child { margin-bottom: 0; }
+.form-record-step > div { min-width: 0; }
 .form-target-depth-1 { margin-left: 18px; }
 .form-target-depth-2 { margin-left: 36px; }
 .form-target-depth-3, .form-target-depth-4, .form-target-depth-5 { margin-left: 54px; }
@@ -48,5 +55,5 @@ button:disabled { opacity: .65; cursor: wait; }
 .form-loading span { width: 22px; height: 22px; border: 2px solid var(--form-line); border-top-color: var(--form-accent); border-radius: 50%; animation: form-spin 1s linear infinite; }
 .form-success-icon { display: grid; place-items: center; width: 48px; height: 48px; background: #d8f1e9; color: #00774f; border-radius: 50%; font-size: 28px; margin-bottom: 20px; }
 @keyframes form-spin { to { transform: rotate(360deg); } }
-@media (max-width: 480px) { .form-page { padding: 24px 16px 40px; } h1 { font-size: 24px; } .form-period { grid-template-columns: 1fr; } .form-target-depth-1 { margin-left: 10px; } .form-target-depth-2, .form-target-depth-3, .form-target-depth-4, .form-target-depth-5 { margin-left: 20px; } }
+@media (max-width: 480px) { .form-page { padding: 24px 16px 40px; } h1 { font-size: 24px; } .form-period, .form-action-grid { grid-template-columns: 1fr; } .form-target-depth-1 { margin-left: 10px; } .form-target-depth-2, .form-target-depth-3, .form-target-depth-4, .form-target-depth-5 { margin-left: 20px; } }
 @media (prefers-reduced-motion: reduce) { .form-loading span { animation: none; } }

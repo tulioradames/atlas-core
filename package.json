@@ -1,8 +1,8 @@
 {
   "name": "atlas-core",
-  "version": "2.5.6.1",
+  "version": "2.5.6.2",
   "private": true,
-  "description": "Atlas V2.5.6.1 Oficial - importacao KMZ e ordenacao geografica",
+  "description": "Atlas V2.5.6.2 Oficial - formularios de elementos e subelementos",
   "scripts": {
     "check:js": "node --check js/v2.js",
     "test": "node tests/static-audit.cjs",

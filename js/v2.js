@@ -1,7 +1,7 @@
 (function atlasV2Official() {
   'use strict';
 
-window.__ATLAS_VERSION__ = '2.5.6.1 OFICIAL';
+window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   // ---------------------------------------------------------------------------
   // VERSAO DOS ARQUIVOS WEB - fonte unica.
@@ -15,13 +15,21 @@ window.__ATLAS_VERSION__ = '2.5.6.1 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.6.1-kmz-hierarquia-oficial-r1';
+  const ATLAS_BUILD = '2.5.6.2-formularios-oficial-r1';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
   // publicada precisa ser registrada aqui antes do deploy.
   // Ordem: mais recente primeiro.
   const CHANGELOG = [
+    {
+      version: 'V2.5.6.2 Oficial',
+      date: '2026-12-02',
+      notes: [
+        'Formulários: o mesmo link permite criar e editar elementos e subelementos do setor publicado.',
+        'Formulários: o preenchimento foi organizado em ação, registro e dados, com escolhas mais claras no celular.',
+      ],
+    },
     {
       version: 'V2.5.6.1 Oficial',
       date: '2026-12-01',
@@ -315,7 +323,7 @@ window.__ATLAS_VERSION__ = '2.5.6.1 OFICIAL';
     {
       id: 'forms', title: 'Formularios publicos', icon: 'clipboard-list',
       summary: 'Recebimento de respostas pelo link, diretamente nos quadros.',
-      prefixes: ['Formularios:'],
+      prefixes: ['Formularios:', 'Formulários:'],
     },
     {
       id: 'files',
@@ -4544,7 +4552,7 @@ window.__ATLAS_VERSION__ = '2.5.6.1 OFICIAL';
   }
 
   function authVersion() {
-    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.6.1 Oficial';
+    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.6.2 Oficial';
   }
 
   function authFeatureList() {

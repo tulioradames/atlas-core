@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/portfolio-banner.svg" alt="Atlas Core — Gestão operacional, automação e redes" width="100%"></p>
 
-![Versão](https://img.shields.io/badge/versão-2.5.6.1-7c3aed)
+![Versão](https://img.shields.io/badge/versão-2.5.6.2-7c3aed)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
@@ -39,6 +39,13 @@ flowchart LR
 **Explore:** [Manual do usuário](docs/MANUAL_USUARIO_V2.md) · [Segurança](SECURITY.md) · [Testes](tests/) · [Automação de qualidade](.github/workflows/quality.yml)
 
 ## Documentação técnica e histórico de versões
+
+## Novidades da V2.5.6.2
+
+- formulários públicos permitem criar e editar elementos e subelementos pelo mesmo link;
+- o formulário organiza a escolha da ação, do registro e dos dados em etapas claras;
+- o servidor valida o tipo e o setor do registro antes de aceitar cada edição.
+- links antigos restritos a subelementos continuam com as permissões originais.
 
 ## Novidades da V2.5.6.1
 

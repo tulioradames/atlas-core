@@ -23,44 +23,75 @@
   function markup(definition) {
     const existing = definition.submissionMode === 'existing';
     const subitems = definition.submissionMode === 'subitems';
-    let record = subitems
-      ? `<fieldset class="form-targets form-action"><legend>O que deseja fazer?</legend><label class="form-target-option"><input type="radio" name="__action__" value="create" checked><span><strong>Criar subelemento</strong></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit" ${(definition.targets || []).some((target) => target.parentId) ? '' : 'disabled'}><span><strong>Editar subelemento existente</strong></span></label></fieldset><div data-subitem-action="create"><label class="form-question"><span>Elemento principal <b aria-hidden="true">*</b></span><select name="__parent__" required><option value="">Selecionar elemento</option>${(definition.targets || []).filter((target) => !target.parentId).map((target) => `<option value="${escape(target.id)}">${escape(target.name)}</option>`).join('')}</select></label><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-subitem-action="edit" hidden><label class="form-question"><span>Subelemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled><option value="">Selecionar subelemento</option>${(definition.targets || []).filter((target) => target.parentId).map((target) => `<option value="${escape(target.id)}">${escape(target.name)}</option>`).join('')}</select></label></div>`
+    const managed = definition.submissionMode === 'manage';
+    const targets = definition.targets || [];
+    const elements = targets.filter((target) => !target.parentId);
+    const children = targets.filter((target) => target.parentId);
+    const options = (items, label) => `<option value="">${label}</option>${items.map((target) => `<option value="${escape(target.id)}">${escape(target.name)}</option>`).join('')}`;
+    let record = managed
+      ? `<fieldset class="form-targets form-action form-step"><legend><span class="form-step-number">1</span> Escolha a ação</legend><div class="form-action-grid"><label class="form-target-option"><input type="radio" name="__action__" value="create_element" checked><span><strong>Criar elemento</strong><small>Novo registro no setor</small></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit_element" ${elements.length ? '' : 'disabled'}><span><strong>Editar elemento</strong><small>Atualizar um registro principal</small></span></label><label class="form-target-option"><input type="radio" name="__action__" value="create_subitem" ${elements.length ? '' : 'disabled'}><span><strong>Criar subelemento</strong><small>Vincular a um elemento</small></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit_subitem" ${children.length ? '' : 'disabled'}><span><strong>Editar subelemento</strong><small>Atualizar um registro vinculado</small></span></label></div></fieldset><section class="form-step form-record-step"><h2><span class="form-step-number">2</span> Registro</h2><div data-record-action="create_element"><label class="form-question"><span>${escape(definition.nameLabel || 'Nome do elemento')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-record-action="edit_element" hidden><label class="form-question"><span>Elemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled>${options(elements, 'Selecionar elemento')}</select></label><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div><div data-record-action="create_subitem" hidden><label class="form-question"><span>Elemento principal <b aria-hidden="true">*</b></span><select name="__parent__" required disabled>${options(elements, 'Selecionar elemento')}</select></label><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off" disabled></label></div><div data-record-action="edit_subitem" hidden><label class="form-question"><span>Subelemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled>${options(children, 'Selecionar subelemento')}</select></label><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div></section>`
+      : subitems
+      ? `<fieldset class="form-targets form-action"><legend>O que deseja fazer?</legend><label class="form-target-option"><input type="radio" name="__action__" value="create" checked><span><strong>Criar subelemento</strong></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit" ${children.length ? '' : 'disabled'}><span><strong>Editar subelemento existente</strong></span></label></fieldset><div data-subitem-action="create"><label class="form-question"><span>Elemento principal <b aria-hidden="true">*</b></span><select name="__parent__" required>${options(elements, 'Selecionar elemento')}</select></label><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-subitem-action="edit" hidden><label class="form-question"><span>Subelemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled>${options(children, 'Selecionar subelemento')}</select></label><label class="form-question"><span>Nome do subelemento</span><input name="__name_edit__" maxlength="160" disabled></label></div>`
       : existing
       ? `<fieldset class="form-targets"><legend>Escolha o elemento ou subelemento <b aria-hidden="true">*</b></legend>${(definition.targets || []).map((target) => {
         const depth = Math.min(Math.max(Number(target.depth) || 0, 0), 5);
         return `<label class="form-target-option form-target-depth-${depth}"><input type="radio" name="__target__" value="${escape(target.id)}" required><span><small>${target.parentId ? 'Subelemento' : 'Elemento'}</small><strong>${escape(target.name)}</strong></span></label>`;
       }).join('')}</fieldset>`
       : `<label class="form-question"><span>${escape(definition.nameLabel || 'Nome do registro')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label>`;
-    if (subitems) record += '<div data-subitem-action="edit" hidden><label class="form-question"><span>Nome do subelemento</span><input name="__name_edit__" maxlength="160" disabled></label></div>';
-    return `${record}${(definition.fields || []).map((field) => `<div class="form-question ${field.type === 'checkbox' ? 'form-checkbox' : ''}">${field.type === 'checkbox' ? `${control(field)}<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' *' : ''}</label>` : `<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</label>${control(field)}`}${field.help ? `<small>${escape(field.help)}</small>` : ''}</div>`).join('')}`;
+    const questions = (definition.fields || []).map((field) => `<div class="form-question ${field.type === 'checkbox' ? 'form-checkbox' : ''}">${field.type === 'checkbox' ? `${control(field)}<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' *' : ''}</label>` : `<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</label>${control(field)}`}${field.help ? `<small>${escape(field.help)}</small>` : ''}</div>`).join('');
+    return managed ? `${record}<section class="form-step form-data-step"><h2><span class="form-step-number">3</span> Dados</h2>${questions}</section>` : `${record}${questions}`;
   }
   function answers(form, definition) {
     const data = new FormData(form);
-    const result = definition.submissionMode === 'subitems'
-      ? (data.get('__action__') === 'edit'
+    const action = String(data.get('__action__') || '');
+    const editingManaged = (definition.submissionMode === 'manage' && ['edit_element', 'edit_subitem'].includes(action))
+      || (definition.submissionMode === 'subitems' && action === 'edit');
+    const result = definition.submissionMode === 'manage'
+      ? (editingManaged
+        ? { __action__: action, __target__: String(data.get('__target__') || '').trim() }
+        : { __action__: action, ...(action === 'create_subitem' || action === 'create' ? { __parent__: String(data.get('__parent__') || '').trim() } : {}), __name__: String(data.get('__name__') || '').trim() })
+      : definition.submissionMode === 'subitems'
+      ? (action === 'edit'
         ? { __action__: 'edit', __target__: String(data.get('__target__') || '').trim() }
         : { __action__: 'create', __parent__: String(data.get('__parent__') || '').trim(), __name__: String(data.get('__name__') || '').trim() })
       : definition.submissionMode === 'existing'
       ? { __target__: String(data.get('__target__') || '').trim() }
       : { __name__: String(data.get('__name__') || '').trim() };
-    const editingSubitem = definition.submissionMode === 'subitems' && result.__action__ === 'edit';
-    if (editingSubitem && String(data.get('__name_edit__') || '').trim()) result.__name__ = String(data.get('__name_edit__')).trim();
+    if (editingManaged && String(data.get('__name_edit__') || '').trim()) result.__name__ = String(data.get('__name_edit__')).trim();
     for (const field of definition.fields || []) {
       const key = field.columnId;
       if (field.type === 'image') continue;
       if (field.type === 'checkbox') {
-        if (!editingSubitem || data.has(key)) result[key] = data.has(key);
+        if (!editingManaged || data.has(key)) result[key] = data.has(key);
       }
       else if (field.type === 'period') {
         const start = String(data.get(`${key}:start`) || '');
         const end = String(data.get(`${key}:end`) || '');
-        if (!editingSubitem || start || end) result[key] = start || end ? { start, end } : null;
+        if (!editingManaged || start || end) result[key] = start || end ? { start, end } : null;
       } else {
         const value = String(data.get(key) || '').trim();
-        if (!editingSubitem || value !== '') result[key] = ['number', 'currency', 'percentage', 'rating'].includes(field.type) ? (value === '' ? null : Number(value)) : value;
+        if (!editingManaged || value !== '') result[key] = ['number', 'currency', 'percentage', 'rating'].includes(field.type) ? (value === '' ? null : Number(value)) : value;
       }
     }
     return result;
+  }
+  function applyAction(form) {
+    const action = form.querySelector('[name="__action__"]:checked')?.value;
+    if (!action) return;
+    form.querySelectorAll('[data-record-action]').forEach((section) => {
+      const active = section.dataset.recordAction === action;
+      section.hidden = !active;
+      section.querySelectorAll('input, select').forEach((control) => { control.disabled = !active; });
+    });
+    form.querySelectorAll('[data-subitem-action]').forEach((section) => {
+      const active = section.dataset.subitemAction === action;
+      section.hidden = !active;
+      section.querySelectorAll('input, select').forEach((control) => { control.disabled = !active; });
+    });
+    form.querySelectorAll('.form-data-step .form-question input, .form-data-step .form-question select, .form-data-step .form-question textarea, #form-questions > .form-question input, #form-questions > .form-question select, #form-questions > .form-question textarea').forEach((control) => {
+      if (control.dataset.requiredOnCreate === undefined) control.dataset.requiredOnCreate = String(control.required);
+      control.required = ['create', 'create_element', 'create_subitem'].includes(action) && control.dataset.requiredOnCreate === 'true';
+    });
   }
   function images(form, definition) {
     const entries = [];
@@ -86,7 +117,7 @@
     if (totalBytes > MAX_TOTAL_IMAGE_BYTES) throw new Error('As imagens desta resposta ultrapassam o limite total de 24 MB.');
     return selected;
   }
-  const api = { TYPES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES, escape, control, markup, answers, images, validateImages };
+  const api = { TYPES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES, escape, control, markup, answers, applyAction, images, validateImages };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AtlasFormCore = api;
 }(globalThis));
