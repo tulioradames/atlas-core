@@ -15,7 +15,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.6.2-formularios-oficial-r1';
+  const ATLAS_BUILD = '2.5.6.2-formularios-oficial-r2';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
@@ -28,6 +28,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       notes: [
         'Formulários: o mesmo link permite criar e editar elementos e subelementos do setor publicado.',
         'Formulários: o preenchimento foi organizado em ação, registro e dados, com escolhas mais claras no celular.',
+        'Formulários: registros organizados como no setor do quadro, com edição e criação de subelementos na própria linha.',
+        'Formulários: a lista de registros é atualizada ao iniciar outra resposta.',
       ],
     },
     {

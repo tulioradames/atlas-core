@@ -43,7 +43,8 @@ flowchart LR
 ## Novidades da V2.5.6.2
 
 - formulários públicos permitem criar e editar elementos e subelementos pelo mesmo link;
-- o formulário organiza a escolha da ação, do registro e dos dados em etapas claras;
+- o formulário organiza os registros como no setor do quadro, com ações na própria linha;
+- a lista de registros é atualizada antes de preencher outra resposta pelo mesmo link;
 - o servidor valida o tipo e o setor do registro antes de aceitar cada edição.
 - links antigos restritos a subelementos continuam com as permissões originais.
 

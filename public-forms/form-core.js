@@ -20,6 +20,18 @@
     const limits = field.type === 'percentage' ? ' min="0" max="100"' : field.type === 'rating' ? ' min="0" max="5"' : '';
     return `<input ${common} type="${type}"${type === 'number' ? ` step="${field.type === 'rating' ? '1' : 'any'}"${limits}` : ' maxlength="1000"'}>`;
   }
+  function managedMarkup(definition, targets) {
+    const records = targets.map((target) => {
+      const id = escape(target.id);
+      const name = escape(target.name);
+      const depth = Math.min(Math.max(Number(target.depth) || 0, 0), 5);
+      if (target.parentId) {
+        return `<label class="form-board-row form-board-child form-board-depth-${depth}"><input type="radio" name="__action__" value="edit_subitem" data-target="${id}" data-summary="Editar subelemento: ${name}"><span class="form-board-name">${name}</span><span class="form-board-operation">Editar</span></label>`;
+      }
+      return `<div class="form-board-line"><label class="form-board-row"><input type="radio" name="__action__" value="edit_element" data-target="${id}" data-summary="Editar elemento: ${name}"><span class="form-board-name">${name}</span><span class="form-board-operation">Editar</span></label><label class="form-board-add"><input type="radio" name="__action__" value="create_subitem" data-parent="${id}" data-summary="Novo subelemento de ${name}"><span>+ Subelemento</span></label></div>`;
+    }).join('');
+    return `<fieldset class="form-board form-step"><legend><span class="form-step-number">1</span> Escolha o registro</legend><div class="form-board-heading"><strong>Registros do setor</strong></div><div class="form-board-columns"><span>REGISTRO</span><span>ACAO</span></div><label class="form-board-row form-board-new"><input type="radio" name="__action__" value="create_element" data-summary="Novo elemento" checked><span class="form-board-name">+ Novo elemento</span><span class="form-board-operation">Criar</span></label>${records}</fieldset><section class="form-step form-data-step"><h2><span class="form-step-number">2</span> Preencha os dados</h2><p class="form-selection-summary" aria-live="polite"></p><div data-record-action="create_element"><label class="form-question"><span>${escape(definition.nameLabel || 'Nome do elemento')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-record-action="edit_element" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div><div data-record-action="create_subitem" hidden><input type="hidden" name="__parent__" disabled><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off" disabled></label></div><div data-record-action="edit_subitem" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div>`;
+  }
   function markup(definition) {
     const existing = definition.submissionMode === 'existing';
     const subitems = definition.submissionMode === 'subitems';
@@ -29,7 +41,7 @@
     const children = targets.filter((target) => target.parentId);
     const options = (items, label) => `<option value="">${label}</option>${items.map((target) => `<option value="${escape(target.id)}">${escape(target.name)}</option>`).join('')}`;
     let record = managed
-      ? `<fieldset class="form-targets form-action form-step"><legend><span class="form-step-number">1</span> Escolha a ação</legend><div class="form-action-grid"><label class="form-target-option"><input type="radio" name="__action__" value="create_element" checked><span><strong>Criar elemento</strong><small>Novo registro no setor</small></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit_element" ${elements.length ? '' : 'disabled'}><span><strong>Editar elemento</strong><small>Atualizar um registro principal</small></span></label><label class="form-target-option"><input type="radio" name="__action__" value="create_subitem" ${elements.length ? '' : 'disabled'}><span><strong>Criar subelemento</strong><small>Vincular a um elemento</small></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit_subitem" ${children.length ? '' : 'disabled'}><span><strong>Editar subelemento</strong><small>Atualizar um registro vinculado</small></span></label></div></fieldset><section class="form-step form-record-step"><h2><span class="form-step-number">2</span> Registro</h2><div data-record-action="create_element"><label class="form-question"><span>${escape(definition.nameLabel || 'Nome do elemento')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-record-action="edit_element" hidden><label class="form-question"><span>Elemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled>${options(elements, 'Selecionar elemento')}</select></label><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div><div data-record-action="create_subitem" hidden><label class="form-question"><span>Elemento principal <b aria-hidden="true">*</b></span><select name="__parent__" required disabled>${options(elements, 'Selecionar elemento')}</select></label><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off" disabled></label></div><div data-record-action="edit_subitem" hidden><label class="form-question"><span>Subelemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled>${options(children, 'Selecionar subelemento')}</select></label><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div></section>`
+      ? managedMarkup(definition, targets)
       : subitems
       ? `<fieldset class="form-targets form-action"><legend>O que deseja fazer?</legend><label class="form-target-option"><input type="radio" name="__action__" value="create" checked><span><strong>Criar subelemento</strong></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit" ${children.length ? '' : 'disabled'}><span><strong>Editar subelemento existente</strong></span></label></fieldset><div data-subitem-action="create"><label class="form-question"><span>Elemento principal <b aria-hidden="true">*</b></span><select name="__parent__" required>${options(elements, 'Selecionar elemento')}</select></label><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-subitem-action="edit" hidden><label class="form-question"><span>Subelemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled>${options(children, 'Selecionar subelemento')}</select></label><label class="form-question"><span>Nome do subelemento</span><input name="__name_edit__" maxlength="160" disabled></label></div>`
       : existing
@@ -39,7 +51,7 @@
       }).join('')}</fieldset>`
       : `<label class="form-question"><span>${escape(definition.nameLabel || 'Nome do registro')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label>`;
     const questions = (definition.fields || []).map((field) => `<div class="form-question ${field.type === 'checkbox' ? 'form-checkbox' : ''}">${field.type === 'checkbox' ? `${control(field)}<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' *' : ''}</label>` : `<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</label>${control(field)}`}${field.help ? `<small>${escape(field.help)}</small>` : ''}</div>`).join('');
-    return managed ? `${record}<section class="form-step form-data-step"><h2><span class="form-step-number">3</span> Dados</h2>${questions}</section>` : `${record}${questions}`;
+    return managed ? `${record}${questions}</section>` : `${record}${questions}`;
   }
   function answers(form, definition) {
     const data = new FormData(form);
@@ -76,12 +88,21 @@
     return result;
   }
   function applyAction(form) {
-    const action = form.querySelector('[name="__action__"]:checked')?.value;
+    const selected = form.querySelector('[name="__action__"]:checked');
+    const action = selected?.value;
     if (!action) return;
+    const summary = form.querySelector('.form-selection-summary');
+    if (summary) summary.textContent = selected.dataset.summary || '';
     form.querySelectorAll('[data-record-action]').forEach((section) => {
       const active = section.dataset.recordAction === action;
       section.hidden = !active;
       section.querySelectorAll('input, select').forEach((control) => { control.disabled = !active; });
+      if (active) {
+        const target = section.querySelector('[name="__target__"]');
+        const parent = section.querySelector('[name="__parent__"]');
+        if (target) target.value = selected.dataset.target || '';
+        if (parent) parent.value = selected.dataset.parent || '';
+      }
     });
     form.querySelectorAll('[data-subitem-action]').forEach((section) => {
       const active = section.dataset.subitemAction === action;

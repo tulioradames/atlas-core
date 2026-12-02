@@ -76,10 +76,20 @@
       document.getElementById('form-error').textContent = error.message; show('form-error', true);
     } finally { button.disabled = false; button.textContent = 'Enviar resposta'; }
   });
-  document.getElementById('form-again').addEventListener('click', () => {
-    document.getElementById('public-form').reset(); requestId = crypto.randomUUID(); progress(0); show('form-progress', false);
-    AtlasFormCore.applyAction(document.getElementById('public-form'));
-    show('form-success', false); show('form-content', true);
-    document.querySelector('[name="__name__"], [name="__target__"]')?.focus();
+  document.getElementById('form-again').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      definition = await api('GET');
+      document.getElementById('form-questions').innerHTML = AtlasFormCore.markup(definition);
+      document.getElementById('public-form').reset(); requestId = crypto.randomUUID(); progress(0); show('form-progress', false);
+      AtlasFormCore.applyAction(document.getElementById('public-form'));
+      show('form-success', false); show('form-content', true);
+      document.querySelector('[name="__action__"]:checked, [name="__target__"]:checked, [name="__name__"]')?.focus();
+    } catch (error) {
+      document.getElementById('form-success-message').textContent = `Resposta enviada. ${error.message} Abra o link novamente para preencher outra resposta.`;
+    } finally {
+      button.disabled = false;
+    }
   });
 }());

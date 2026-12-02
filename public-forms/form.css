@@ -25,6 +25,22 @@ h1 { font-size: 28px; line-height: 1.25; margin: 0 0 12px; overflow-wrap: anywhe
 .form-step { min-width: 0; margin: 0 0 28px; padding: 0 0 22px; border: 0; border-bottom: 1px solid var(--form-line); }
 .form-step legend, .form-step h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-size: 17px; font-weight: 700; line-height: 1.3; }
 .form-step-number { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 4px; background: color-mix(in srgb, var(--form-accent) 12%, var(--form-surface)); color: var(--form-accent); font-size: 13px; }
+.form-board { display: block; border-bottom: 0; padding-bottom: 0; }
+.form-board-heading { padding: 12px 14px; border: 1px solid var(--form-line); border-top: 2px solid var(--form-accent); background: #eaf2f5; font-size: 14px; }
+.form-board-columns { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 1px solid var(--form-line); border-top: 0; background: #f1f5f6; color: var(--form-muted); font-size: 11px; font-weight: 700; }
+.form-board-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; border: 1px solid var(--form-line); border-top: 0; }
+.form-board-row, .form-board-add { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px; background: var(--form-surface); cursor: pointer; font-size: 14px; }
+.form-board > .form-board-row { border: 1px solid var(--form-line); border-top: 0; }
+.form-board-child { padding-left: 34px; }
+.form-board-depth-2 { padding-left: 48px; }
+.form-board-depth-3, .form-board-depth-4, .form-board-depth-5 { padding-left: 62px; }
+.form-board-row input, .form-board-add input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--form-accent); }
+.form-board-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.form-board-operation { color: var(--form-muted); font-size: 12px; }
+.form-board-add { border-left: 1px solid var(--form-line); color: var(--form-accent); font-weight: 600; white-space: nowrap; }
+.form-board-row:has(input:checked), .form-board-add:has(input:checked) { background: #e1f2ef; color: #075c53; }
+.form-board-row:focus-within, .form-board-add:focus-within { outline: 2px solid var(--form-accent); outline-offset: -2px; }
+.form-selection-summary { margin: -6px 0 22px; color: var(--form-accent); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .form-record-step .form-question:last-child, .form-data-step .form-question:last-child { margin-bottom: 0; }
 .form-record-step > div { min-width: 0; }
 .form-target-depth-1 { margin-left: 18px; }
@@ -55,5 +71,5 @@ button:disabled { opacity: .65; cursor: wait; }
 .form-loading span { width: 22px; height: 22px; border: 2px solid var(--form-line); border-top-color: var(--form-accent); border-radius: 50%; animation: form-spin 1s linear infinite; }
 .form-success-icon { display: grid; place-items: center; width: 48px; height: 48px; background: #d8f1e9; color: #00774f; border-radius: 50%; font-size: 28px; margin-bottom: 20px; }
 @keyframes form-spin { to { transform: rotate(360deg); } }
-@media (max-width: 480px) { .form-page { padding: 24px 16px 40px; } h1 { font-size: 24px; } .form-period, .form-action-grid { grid-template-columns: 1fr; } .form-target-depth-1 { margin-left: 10px; } .form-target-depth-2, .form-target-depth-3, .form-target-depth-4, .form-target-depth-5 { margin-left: 20px; } }
+@media (max-width: 480px) { .form-page { padding: 24px 16px 40px; } h1 { font-size: 24px; } .form-period, .form-action-grid { grid-template-columns: 1fr; } .form-target-depth-1 { margin-left: 10px; } .form-target-depth-2, .form-target-depth-3, .form-target-depth-4, .form-target-depth-5 { margin-left: 20px; } .form-board-line { grid-template-columns: 1fr; } .form-board-add { border-left: 0; border-top: 1px solid var(--form-line); padding-left: 38px; } .form-board-child { padding-left: 28px; } .form-board-depth-2, .form-board-depth-3, .form-board-depth-4, .form-board-depth-5 { padding-left: 40px; } }
 @media (prefers-reduced-motion: reduce) { .form-loading span { animation: none; } }
