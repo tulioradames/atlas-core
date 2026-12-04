@@ -178,9 +178,13 @@ O script `deploy-cloudflare.ps1` publica em `SEU-WORKER-HOMOLOG` por padrão e v
 se `API_URL` pertence à homologação. Produção só é aceita com o parâmetro de
 confirmação explícito documentado no próprio script.
 
-## Licença
+## Direitos de uso
 
-Consulte [LICENSE](LICENSE).
+Copyright (c) 2026 Túlio Radamés. Todos os direitos reservados.
+
+O código próprio do Atlas neste repositório não é oferecido sob uma licença de código aberto. A publicação no GitHub não concede a terceiros autorização para usar, modificar, distribuir ou explorar comercialmente o software. Qualquer autorização de uso deve ser concedida por escrito pelo titular, respeitados os Termos de Serviço do GitHub e a legislação aplicável.
+
+Bibliotecas e componentes de terceiros mantêm suas respectivas licenças.
 
 ---
 
