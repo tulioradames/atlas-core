@@ -3691,13 +3691,91 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }, delay);
   }
 
-  function markRemoteSyncRecovered() {
+  // keepRecovery: a recarga trocou runtime.data pela versao do servidor, mas o
+  // diff guardado ainda pode ser reenviado (com verificacao de conflito).
+  function markRemoteSyncRecovered(options = {}) {
     const hadFailure = runtime.remoteSyncFailedPending;
     runtime.remoteSyncFailedPending = false;
     runtime.remoteSyncFailures = 0;
     clearTimeout(runtime.remoteSyncRetryTimer);
     runtime.remoteSyncRetryTimer = null;
-    if (hadFailure) clearUnsyncedRecoveryPending();
+    if (hadFailure && options.keepRecovery !== true) clearUnsyncedRecoveryPending();
+  }
+
+  // Classifica a falha de envio. 'transient' (rede, offline, sessao expirada,
+  // timeout, limite de taxa) tenta de novo sem prazo; 'permanent' (4xx e
+  // codigos do Postgres/PostgREST de permissao, restricao ou regra de
+  // validacao) nunca vai passar reenviando o mesmo lote; 'server' (5xx ou
+  // desconhecido) tenta ate esgotar REMOTE_SYNC_RETRY_LIMIT. O atlas-client
+  // devolve { message, status, code }, com status 0 quando nao houve resposta.
+  function syncFailureKind(error) {
+    const status = Number(error?.status);
+    const codigo = String(error?.code || '').trim().toUpperCase();
+    const bruto = `${error?.message || error || ''} ${error?.details || ''}`.toLowerCase();
+    if (navigator.onLine === false || status === 0) return 'transient';
+    if (/failed to fetch|networkerror|load failed|network request failed|timeout|timed out|aborted/.test(bruto)) return 'transient';
+    if ([401, 408, 429].includes(status) || codigo === 'PGRST301' || bruto.includes('jwt expired')) return 'transient';
+    if (/^(22|23|42)[0-9A-Z]{3}$/.test(codigo) || /^P0\d{3}$/.test(codigo) || codigo.startsWith('PGRST')) return 'permanent';
+    if (status >= 400 && status < 500) return 'permanent';
+    return 'server';
+  }
+
+  // Lote recusado de vez: fica visivel uma vez na Central de erros.
+  function recordRejectedSync(title, detail) {
+    if (!runtime.data) return;
+    runtime.data.errors = Array.isArray(runtime.data.errors) ? runtime.data.errors : [];
+    runtime.data.errors.unshift({ id: id('error'), title, detail, createdAt: new Date().toISOString() });
+  }
+
+  // Erro definitivo (ou tentativas esgotadas) libera a fila: sem isso o mesmo
+  // lote ruim era reenviado a cada edicao, a recarga do servidor ficava presa
+  // na fila e o beforeunload avisava para sempre. Retorna { abandoned }.
+  function registerRemoteSyncFailure(error, { changes, removals, previous, totalUnits }) {
+    runtime.remoteSyncFailures = (runtime.remoteSyncFailures || 0) + 1;
+    const kind = syncFailureKind(error);
+    const explicacao = mensagemDeFalhaNaSincronizacao(error);
+    if (kind === 'permanent' || (kind === 'server' && runtime.remoteSyncFailures > REMOTE_SYNC_RETRY_LIMIT)) {
+      runtime.remoteSyncFailedPending = true;
+      markRemoteSyncRecovered();
+      clearUnsyncedRecoveryPending();
+      runtime.remoteSyncQueued = false;
+      const tables = [...new Set([...Object.keys(changes || {}), ...Object.keys(removals || {})])]
+        .filter((table) => (changes?.[table] || []).length || (removals?.[table] || []).length);
+      recordRejectedSync('Alterações recusadas pelo servidor', `${totalUnits} alteração(ões) em ${tables.join(', ') || 'dados do quadro'} foram descartadas: ${explicacao}`);
+      toast(`${explicacao} As ${totalUnits} alteração(ões) recusada(s) foram descartadas e o quadro volta à versão do servidor. O registro fica em Sistema > Central de erros.`, true, { persistent: true });
+      return { abandoned: true, explicacao };
+    }
+    // A mensagem promete nova tentativa automatica: a fila precisa ficar
+    // marcada (aviso de beforeunload, evento 'online' e o reenvio com
+    // espera crescente dependem disso) e uma recarga do servidor nao pode
+    // sobrescrever runtime.data enquanto o diff nao for enviado.
+    runtime.remoteSyncQueued = true;
+    runtime.remoteSyncFailedPending = true;
+    const recoverySaved = preserveUnsyncedRecovery(pendingRecoveryDiff(changes, removals, previous));
+    if (!recoverySaved) toast('Não foi possível guardar a recuperação local. Mantenha esta página aberta para preservar as alterações pendentes.', true, { persistent: true });
+    // Repetir o mesmo aviso a cada nova tentativa so empilharia toasts.
+    if (runtime.remoteSyncFailures === 1) toast(explicacao, true, { persistent: true });
+    return { abandoned: false, explicacao };
+  }
+
+  const RECOVERY_REPLAY_LIMIT = 3;
+
+  // Reenvio na abertura que falhou: falha de rede nao conta; erro definitivo
+  // ou RECOVERY_REPLAY_LIMIT aberturas com falha descartam o registro (com
+  // aviso unico e entrada na Central de erros). Retorna true se descartou.
+  function registerRecoveryReplayFailure(record, error, totalUnits, savedAt) {
+    const kind = syncFailureKind(error);
+    const attempts = (Number(record?.replayAttempts) || 0) + (kind === 'transient' ? 0 : 1);
+    const explicacao = mensagemDeFalhaNaSincronizacao(error);
+    if (kind === 'permanent' || attempts >= RECOVERY_REPLAY_LIMIT) {
+      clearUnsyncedRecoveryPending();
+      recordRejectedSync('Alterações pendentes descartadas', `${totalUnits} alteração(ões) de ${savedAt} não puderam ser enviadas depois de ${attempts} tentativa(s): ${explicacao}`);
+      toast(`As alterações pendentes de ${savedAt} foram recusadas pelo servidor e descartadas: ${explicacao} O registro fica em Sistema > Central de erros.`, true, { persistent: true });
+      return true;
+    }
+    try { localStorage.setItem(`${STORAGE_KEY}-recuperacao`, JSON.stringify({ ...record, replayAttempts: attempts })); } catch (_) {}
+    toast(`As alterações pendentes de ${savedAt} ainda não foram enviadas: ${explicacao}`, true, { persistent: true });
+    return false;
   }
 
   function pendingRecoveryDiff(changes, removals, previous) {
@@ -3771,8 +3849,8 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       toast(`${totalUnits} alteração(ões) pendente(s) de ${savedAt} foram enviadas ao servidor.`);
     } catch (error) {
       console.error('Atlas V2: falha ao reenviar alterações pendentes.', error);
-      // Mantem o registro: a proxima abertura tenta de novo.
-      toast(`As alterações pendentes de ${savedAt} ainda não foram enviadas: ${mensagemDeFalhaNaSincronizacao(error)}`, true);
+      // Mantem o registro (a proxima abertura tenta de novo) ate o limite.
+      registerRecoveryReplayFailure(record, error, totalUnits, savedAt);
     } finally {
       runtime.remoteSyncing = false;
       if (runtime.remoteSyncQueued) {
@@ -3833,6 +3911,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
 
     runtime.remoteSyncing = true;
     let syncFailed = false;
+    let syncAbandoned = false;
     const indicator = document.getElementById('atlas-v2-save-state');
     if (indicator) indicator.innerHTML = '<i data-lucide="loader-circle"></i>Validando alterações';
     const totalUnits = Math.max(1, Object.values(changes).flat().length + Object.values(removals).flat().length);
@@ -3854,6 +3933,9 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       const conflictEntries = conflictResults.flatMap(({ table, conflicts }) => conflicts.map((key) => `${table}:${key}`));
       if (conflictEntries.length) {
         conflictDetected = true;
+        // A pessoa vai refazer a alteracao sobre a versao do servidor: o diff
+        // que falhou antes (e o registro de recuperacao) nao vale mais.
+        markRemoteSyncRecovered();
         runtime.remoteReady = false;
         runtime.remoteRefreshQueued = true;
         if (indicator) indicator.innerHTML = '<i data-lucide="shield-alert"></i>Atualização concorrente detectada';
@@ -3889,26 +3971,21 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     } catch (error) {
       console.error('Atlas V2: falha ao sincronizar dados operacionais.', error);
       syncFailed = true;
-      // A mensagem promete nova tentativa automatica: a fila precisa ficar
-      // marcada (aviso de beforeunload, evento 'online' e o reenvio com
-      // espera crescente dependem disso) e uma recarga do servidor nao pode
-      // sobrescrever runtime.data enquanto o diff nao for enviado.
-      runtime.remoteSyncQueued = true;
-      runtime.remoteSyncFailedPending = true;
-      runtime.remoteSyncFailures = (runtime.remoteSyncFailures || 0) + 1;
-      const recoverySaved = preserveUnsyncedRecovery(pendingRecoveryDiff(changes, removals, previous));
-      if (!recoverySaved) toast('Não foi possível guardar a recuperação local. Mantenha esta página aberta para preservar as alterações pendentes.', true);
+      const { abandoned, explicacao } = registerRemoteSyncFailure(error, { changes, removals, previous, totalUnits });
+      syncAbandoned = abandoned;
       if (indicator) indicator.innerHTML = '<i data-lucide="cloud-alert"></i>Falha ao sincronizar';
-      const explicacao = mensagemDeFalhaNaSincronizacao(error);
       setOperationProgress('Falha na sincronização', 100, explicacao);
       clearOperationProgress(2500);
-      // Repetir o mesmo aviso a cada nova tentativa so empilharia toasts.
-      if (runtime.remoteSyncFailures === 1) toast(explicacao, true);
       return false;
     } finally {
       runtime.remoteSyncing = false;
       refreshIcons(indicator || document);
       if (conflictDetected) {
+        runtime.remoteSyncQueued = false;
+        runtime.remoteRefreshQueued = false;
+        setTimeout(() => refreshRemoteApplication(runtime.authProfile, runtime.authSession?.user, { full: false, silent: true }), 150);
+      } else if (syncAbandoned) {
+        // Lote recusado de vez: volta para a versao do servidor.
         runtime.remoteSyncQueued = false;
         runtime.remoteRefreshQueued = false;
         setTimeout(() => refreshRemoteApplication(runtime.authProfile, runtime.authSession?.user, { full: false, silent: true }), 150);
@@ -5010,6 +5087,13 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
         runtime.remoteRows = baselineBeforeRefresh;
         runtime.remoteMode = true;
         runtime.remoteRefreshQueued = true;
+      } else if (runtime.remoteSyncFailedPending) {
+        // runtime.data agora e a versao do servidor: o diff que falhou nao esta
+        // mais na memoria. Sem liberar a fila, toda recarga silenciosa (tempo
+        // real) ficava enfileirada para sempre. O diff guardado na recuperacao
+        // local continua e e reenviado abaixo com verificacao de conflito.
+        markRemoteSyncRecovered({ keepRecovery: true });
+        runtime.recoveryReplayAttempted = false;
       }
       runtime.remoteReady = true;
       if (options.full === true) runtime.deferredHydrated = true;
@@ -13775,6 +13859,13 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     return Number.isFinite(number) ? number : null;
   }
 
+  // "1,500" vira 1,5 (virgula unica e decimal). Numa planilha americana isso
+  // seria 1500: a revisao lista as colunas com esse formato para conferencia.
+  function ambiguousThousandsColumns(headers, rows) {
+    return (headers || []).filter((header) => (rows || [])
+      .some((row) => /^\d{1,3},\d{3}$/.test(String(row?.[header] ?? '').trim())));
+  }
+
   function inferImportType(header, rows) {
     const key = normalizeSearchText(header);
     const values = rows.map((row) => String(row[header] ?? '').trim()).filter(Boolean).slice(0, 100);
@@ -13928,10 +14019,12 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       return existingNames.has(normalizeSearchText(row[nameHeader]));
     }).length;
     const samples = preview.rows.slice(0, 5);
+    const thousandsColumns = ambiguousThousandsColumns(preview.headers, preview.rows);
+    const thousandsWarning = thousandsColumns.length ? `<p class="atlas-v2-import-warning" role="note"><i data-lucide="triangle-alert"></i><span>Valores como "1,500" em <strong>${escapeHtml(thousandsColumns.join(', '))}</strong> serão lidos com vírgula decimal (1,5). Se a planilha usa vírgula como separador de milhar (1500), corrija o arquivo antes de importar.</span></p>` : '';
     openModal({
       title: 'Revisar importação',
       subtitle: `${preview.fileName} · aba ${preview.sheetName} · cabeçalho na linha ${preview.headerRow}`,
-      body: `<div class="atlas-v2-import-summary"><div><i data-lucide="sheet"></i><span><strong>${preview.headers.length}</strong><small>colunas detectadas</small></span></div><div><i data-lucide="rows-3"></i><span><strong>${preview.rows.length}</strong><small>linhas válidas</small></span></div><div><i data-lucide="copy-check"></i><span><strong>${duplicateCount}</strong><small>possíveis duplicados</small></span></div></div><form id="atlas-v2-import-confirm-form"><div class="atlas-v2-import-mapping">${preview.headers.map((header) => `<label><span><strong>${escapeHtml(header)}</strong><small>${escapeHtml(String(preview.rows[0]?.[header] ?? '').slice(0, 60))} · ${escapeHtml(COLUMN_TYPES[preview.inferredTypes[header]]?.label || preview.inferredTypes[header])}</small></span><i data-lucide="arrow-right"></i><select name="map:${attr(header)}">${importMappingOptions(context, header, preview.mapping[header], preview.inferredTypes[header])}</select></label>`).join('')}</div><div class="atlas-v2-import-sample"><strong>Prévia do que foi lido</strong><div><table><thead><tr>${preview.headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${samples.map((row) => `<tr>${preview.headers.map((header) => `<td>${escapeHtml(String(row[header] ?? '').slice(0, 80))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div><label class="atlas-v2-check-row"><input name="skipDuplicates" type="checkbox" ${preview.skipDuplicates ? 'checked' : ''}><span><strong>Ignorar ${duplicateCount} possível(is) duplicado(s)</strong><small>Revise o mapeamento acima antes de confirmar.</small></span></label></form>`,
+      body: `<div class="atlas-v2-import-summary"><div><i data-lucide="sheet"></i><span><strong>${preview.headers.length}</strong><small>colunas detectadas</small></span></div><div><i data-lucide="rows-3"></i><span><strong>${preview.rows.length}</strong><small>linhas válidas</small></span></div><div><i data-lucide="copy-check"></i><span><strong>${duplicateCount}</strong><small>possíveis duplicados</small></span></div></div>${thousandsWarning}<form id="atlas-v2-import-confirm-form"><div class="atlas-v2-import-mapping">${preview.headers.map((header) => `<label><span><strong>${escapeHtml(header)}</strong><small>${escapeHtml(String(preview.rows[0]?.[header] ?? '').slice(0, 60))} · ${escapeHtml(COLUMN_TYPES[preview.inferredTypes[header]]?.label || preview.inferredTypes[header])}</small></span><i data-lucide="arrow-right"></i><select name="map:${attr(header)}">${importMappingOptions(context, header, preview.mapping[header], preview.inferredTypes[header])}</select></label>`).join('')}</div><div class="atlas-v2-import-sample"><strong>Prévia do que foi lido</strong><div><table><thead><tr>${preview.headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${samples.map((row) => `<tr>${preview.headers.map((header) => `<td>${escapeHtml(String(row[header] ?? '').slice(0, 80))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div><label class="atlas-v2-check-row"><input name="skipDuplicates" type="checkbox" ${preview.skipDuplicates ? 'checked' : ''}><span><strong>Ignorar ${duplicateCount} possível(is) duplicado(s)</strong><small>Revise o mapeamento acima antes de confirmar.</small></span></label></form>`,
       actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="import">Voltar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-import-confirm-form"><i data-lucide="file-check-2"></i>Confirmar importação</button>`,
     });
     if (preview.kmz) {
@@ -14017,6 +14110,16 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     return normalizeSearchText(`${groupKey}|${parentName || ''}|${itemName || ''}`);
   }
 
+  // KMZ com tipo principal: o pai planejado so vale se foi criado no MESMO
+  // grupo de destino do subitem. Caso contrario o subitem segue a regra comum
+  // da coluna "Elemento pai" (mesmo nome dentro do grupo dele), para nunca
+  // ficar com groupId diferente do pai.
+  function kmzImportParent(createdByRowIndex, mainType, parentIndex, targetGroupId) {
+    if (!mainType || !(parentIndex >= 0)) return null;
+    const parent = createdByRowIndex.get(parentIndex);
+    return parent && parent.groupId === targetGroupId ? parent : null;
+  }
+
   async function confirmImport(form) {
     const context = findBoard();
     const preview = runtime.importPreview;
@@ -14098,7 +14201,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       });
       if (parentName) {
         const parentKey = `${target.id}:${normalizeSearchText(parentName)}`;
-        let parent = (mainType && parentIndex >= 0 ? createdByRowIndex.get(parentIndex) : null)
+        let parent = kmzImportParent(createdByRowIndex, mainType, parentIndex, target.id)
           || importedParents.get(parentKey)
           || target.items.find((entry) => normalizeSearchText(entry.name) === normalizeSearchText(parentName));
         if (!parent) {
@@ -14980,7 +15083,10 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   function trapOverlayFocus(event) {
     const dialog = document.querySelector('#atlas-v2-overlay-root [role="dialog"][aria-modal="true"]');
     if (!dialog) return false;
-    const focusable = [...dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    // O contêiner da camada inclui paineis irmaos do dialogo (ex.: historico
+    // de versoes do visualizador de anexos), que ficavam fora do Tab.
+    const scope = dialog.closest('.atlas-v2-overlay') || dialog;
+    const focusable = [...scope.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
       .filter((entry) => !entry.hidden && entry.offsetParent !== null);
     if (!focusable.length) {
       event.preventDefault();
@@ -14990,7 +15096,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     const active = document.activeElement;
-    if (!dialog.contains(active)) {
+    if (!scope.contains(active)) {
       event.preventDefault();
       (event.shiftKey ? last : first).focus();
       return true;
@@ -15008,9 +15114,15 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     return false;
   }
 
-  function toast(message, error = false) {
+  // Avisos de validacao curtos ("Informe latitude...") somem em 10 s; so
+  // falhas de verdade (options.persistent ou texto de falha) ficam ate fechar.
+  const TOAST_FAILURE_PATTERN = /falh|não foi possível|nao foi possivel|erro|servidor|recus|sem permissão|indisponível|não chegaram|não foram|expirou/i;
+
+  function toast(message, error = false, options = {}) {
     const region = document.getElementById('atlas-v2-toast-region');
     if (!region) return;
+    const persistent = Boolean(error) && (options.persistent === true
+      || (options.persistent !== false && TOAST_FAILURE_PATTERN.test(String(message || ''))));
     const signature = `${error ? 'error' : 'ok'}:${String(message || '')}`;
     const duplicate = [...region.querySelectorAll('.atlas-v2-toast')]
       .find((entry) => entry.dataset.signature === signature);
@@ -15026,6 +15138,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     refreshIcons(entry);
     if (!error) setTimeout(() => entry.remove(), 2600);
     else {
+      if (!persistent) setTimeout(() => entry.remove(), 10000);
       // Evita acumular avisos antigos: no maximo 4 erros na tela.
       const errors = [...region.querySelectorAll('.atlas-v2-toast.is-error')];
       errors.slice(0, Math.max(0, errors.length - 4)).forEach((old) => old.remove());

@@ -9553,6 +9553,38 @@ body.atlas-v2-right-dragging * {
   color: inherit;
 }
 
+/* Com modal ou gaveta aberta, os avisos sobem para o topo: embaixo cobriam os
+   botoes do rodape (a regiao fica acima da camada e aceita clique). A gaveta
+   ocupa a lateral direita inteira, entao ali os avisos vao para a esquerda. */
+body:has(#atlas-v2-overlay-root > .atlas-v2-overlay) .atlas-v2-toast-region {
+  top: 16px;
+  bottom: auto;
+}
+
+body:has(#atlas-v2-overlay-root .atlas-v2-drawer) .atlas-v2-toast-region {
+  right: auto;
+  left: 16px;
+}
+
+/* Aviso de "1,500" na revisao da importacao. */
+.atlas-v2-import-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  font-size: 12px;
+  border: 1px solid var(--v2-amber, #d89b2b);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--v2-amber, #d89b2b) 12%, transparent);
+}
+
+.atlas-v2-import-warning i {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
 /* Confirmacao de descarte ao fechar um modal com dados digitados. */
 .atlas-v2-overlay-discard {
   display: flex;
