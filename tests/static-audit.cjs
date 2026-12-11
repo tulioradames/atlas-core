@@ -453,4 +453,4 @@ assert(
   `Icone que nao existe no pacote lucide (desenha um buraco, sem erro): ${iconesInexistentes.join(', ')}`,
 );
 
-console.log('Atlas V2.5.0 Homologacao: auditoria estatica aprovada.');
+console.log(`Atlas V${packageVersion}: auditoria estatica aprovada.`);

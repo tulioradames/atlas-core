@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { PGlite } = require(path.join(process.env.PGLITE_PACKAGE, 'dist/index.cjs'));
+// Mesmo pacote do tests/helpers/forms-database.cjs (devDependency); ATLAS_PGLITE_PATH
+// aponta para outra copia quando necessario.
+const { PGlite } = require(process.env.ATLAS_PGLITE_PATH || '@electric-sql/pglite');
 const root = path.resolve(__dirname, '..');
 const fixture = fs.readFileSync(path.join(__dirname, 'notification-sla-database.sql'), 'utf8');
 const migration = fs.readFileSync(path.join(root, 'server/atlas-api/sql/010_sla_notificacoes_unicas.sql'), 'utf8');
