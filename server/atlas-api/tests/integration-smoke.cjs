@@ -3,9 +3,11 @@
 const assert = require('node:assert/strict');
 const baseUrl = String(process.env.TEST_API_BASE || '').replace(/\/$/, '');
 
+// Sem alvo o teste NAO roda - e isso nao pode parecer aprovacao. O CI so chama
+// este arquivo quando a variavel TEST_API_BASE existe; rodado sem ela, falha.
 if (!baseUrl) {
-  console.log('SKIP: informe TEST_API_BASE para o teste integrado.');
-  process.exit(0);
+  console.error('NAO EXECUTADO: informe TEST_API_BASE (URL de uma API Atlas de teste) para o teste integrado.');
+  process.exit(2);
 }
 
 async function request(path, options = {}) {
