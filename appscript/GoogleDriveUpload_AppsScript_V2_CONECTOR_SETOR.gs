@@ -309,28 +309,40 @@ function atlasAuthorizedFileIds_(body, fileIds, capability) {
   const pedidos = (fileIds || []).map(function (id) { return String(id || '').trim(); })
     .filter(function (id) { return id; });
   if (!pedidos.length) return {};
-  const environment = atlasResolveEnvironment_(String(body.authToken || '').trim());
-  const response = UrlFetchApp.fetch(
-    environment.url + '/rest/v1/rpc/atlas_v2_filter_storage_files',
-    {
+  const token = String(body.authToken || '').trim();
+  if (!token) throw new Error('Sessao do Atlas ausente. Entre novamente no sistema.');
+  // Mesmo caminho e mesma ordem de ambientes de atlasAuthorize_: o token opaco
+  // so e aceito pelo ambiente que o emitiu (os demais respondem 401).
+  let linhas = null;
+  let lastCode = 401;
+  for (let index = 0; index < ATLAS_API_ENVIRONMENTS.length && linhas === null; index += 1) {
+    const environment = ATLAS_API_ENVIRONMENTS[index];
+    const response = UrlFetchApp.fetch(environment.url + '/atlas-api/v1/connectors/filter-files', {
       method: 'post',
       contentType: 'application/json',
-      headers: { apikey: environment.key, Authorization: 'Bearer ' + String(body.authToken || '').trim() },
-      payload: JSON.stringify({ p_file_ids: pedidos, p_capability: capability || 'edit' }),
+      headers: { Authorization: 'Bearer ' + token },
+      payload: JSON.stringify({ fileIds: pedidos, capability: capability || 'edit' }),
       muteHttpExceptions: true
+    });
+    const code = response.getResponseCode();
+    lastCode = code;
+    if (code === 401) continue;
+    if (code < 200 || code >= 300) {
+      console.error('atlasAuthorizedFileIds_ HTTP ' + code + ' ambiente=' + environment.nome + ' -> '
+        + String(response.getContentText() || '').replace(/\s+/g, ' ').slice(0, 300));
+      throw new Error('Nao foi possivel validar o acesso aos arquivos no Atlas (HTTP ' + code + ').');
     }
-  );
-  const code = response.getResponseCode();
-  if (code < 200 || code >= 300) {
-    console.error('atlasAuthorizedFileIds_ HTTP ' + code + ' -> '
-      + String(response.getContentText() || '').replace(/\s+/g, ' ').slice(0, 300));
-    throw new Error('Nao foi possivel validar o acesso aos arquivos no Atlas (HTTP ' + code + ').');
+    let result = null;
+    try { result = JSON.parse(response.getContentText()); } catch (_) { result = null; }
+    const data = result && Object.prototype.hasOwnProperty.call(result, 'data') ? result.data : result;
+    linhas = Array.isArray(data) ? data : [];
   }
-  let linhas = [];
-  try { linhas = JSON.parse(response.getContentText()) || []; } catch (_) { linhas = []; }
+  if (linhas === null) {
+    throw new Error('Nao foi possivel validar o acesso aos arquivos no Atlas (HTTP ' + lastCode + ').');
+  }
   const permitidos = {};
   linhas.forEach(function (linha) {
-    const id = linha && (linha.file_id || linha.fileId);
+    const id = typeof linha === 'string' ? linha : linha && (linha.file_id || linha.fileId);
     if (id) permitidos[String(id)] = true;
   });
   return permitidos;
