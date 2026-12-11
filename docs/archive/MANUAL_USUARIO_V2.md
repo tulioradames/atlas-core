@@ -1,9 +1,12 @@
 # Manual de uso - Atlas V2.1.0
 
+> **Arquivado.** Este texto descreve a V2.1.0 e não é mais mantido. O manual
+> atual é o [`manual.html`](../../manual.html), publicado junto com o aplicativo.
+
 **Criador:** Túlio Radamés
 **Aplicação:** Atlas V2.1.0 Oficial
 
-A versão navegável deste manual está em [`manual.html`](../manual.html).
+A versão navegável deste manual está em [`manual.html`](../../manual.html).
 
 ## 1. Entrar e navegar
 
