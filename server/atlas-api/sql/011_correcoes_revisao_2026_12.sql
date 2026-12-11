@@ -27,6 +27,8 @@
 --  10. Formulario publico respeita regras por elemento do publicador.
 --  12. Sai a CHECK antiga atlas_v2_access_rules_single_scope_check, que
 --      recusava regra de acesso por setor/coluna/elemento em producao.
+--  13. atlas_v2_storage_connection_root: a API informa ao servico de arquivos
+--      a pasta da conexao autorizada (antes vinha do navegador).
 -- (4 e 8 foram corrigidos no proprio 001_contas_sessoes_atlas.sql.)
 
 begin;
@@ -979,6 +981,28 @@ alter table public.atlas_v2_access_rules
   drop constraint if exists atlas_v2_access_rules_single_scope_check;
 
 -- =============================================================================
+-- 13. Raiz da conexao confirmada pelo banco para o servico de arquivos
+-- =============================================================================
+-- O servico de arquivos gravava e conferia a "raiz do setor" a partir do
+-- rootFolderId que o NAVEGADOR mandava. Agora a API devolve, junto com a
+-- autorizacao, a pasta registrada na conexao - e so quando a mesma
+-- atlas_v2_can_storage_action ja liberou a acao. Nada novo e decidido aqui.
+create or replace function public.atlas_v2_storage_connection_root(
+  p_board_id uuid default null, p_connection_id uuid default null, p_action text default 'upload'
+) returns text language plpgsql stable security definer
+set search_path = public, pg_temp as $$
+begin
+  if p_connection_id is null
+     or not coalesce(public.atlas_v2_can_storage_action(p_board_id, p_connection_id, p_action), false) then
+    return null;
+  end if;
+  return (select nullif(c.folder_id, '') from public.atlas_v2_storage_connections c where c.id = p_connection_id);
+end $$;
+
+revoke all on function public.atlas_v2_storage_connection_root(uuid,uuid,text) from public;
+grant execute on function public.atlas_v2_storage_connection_root(uuid,uuid,text) to atlas_app_user;
+
+-- =============================================================================
 -- 11. Conferencias: se algo nao ficou como deveria, a transacao inteira cai
 -- =============================================================================
 do $$
@@ -1064,6 +1088,13 @@ begin
     raise exception 'atlas_app_user perdeu atlas_v2_delete_form_images, usada pela API.';
   end if;
 
+  -- 13: raiz da conexao disponivel so pelo caminho autorizado.
+  if to_regprocedure('public.atlas_v2_storage_connection_root(uuid,uuid,text)') is null
+     or pg_get_functiondef('public.atlas_v2_storage_connection_root(uuid,uuid,text)'::regprocedure)
+        !~ 'atlas_v2_can_storage_action' then
+    raise exception 'atlas_v2_storage_connection_root ausente ou sem autorizacao.';
+  end if;
+
   -- 9: gatilho no lugar.
   if not exists (select 1 from pg_trigger where tgname = 'atlas_direct_conversations_guard_tg'
                  and tgrelid = 'public.atlas_direct_conversations'::regclass) then
@@ -1076,7 +1107,7 @@ values (
   '011_correcoes_revisao_2026_12.sql',
   coalesce(nullif(current_setting('atlas.environment', true), ''), 'desconhecido'),
   null,
-  'Revisao 2026-12: visao sem poder em grupo/modulo/area e na escrita; feed filtrado por coluna/elemento; formulario com contexto e regras do publicador; perfil sem e-mail vazio; cadastro sem confirmacao ficticia; objetos de servico fora de atlas_app_user; participantes de conversa imutaveis; regra de acesso por setor/coluna/elemento aceita.'
+  'Revisao 2026-12: visao sem poder em grupo/modulo/area e na escrita; feed filtrado por coluna/elemento; formulario com contexto e regras do publicador; perfil sem e-mail vazio; cadastro sem confirmacao ficticia; objetos de servico fora de atlas_app_user; participantes de conversa imutaveis; regra de acesso por setor/coluna/elemento aceita; raiz da conexao confirmada pelo banco.'
 )
 on conflict (filename, environment) do update
   set applied_at = now(), notes = excluded.notes;

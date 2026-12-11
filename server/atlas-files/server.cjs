@@ -52,7 +52,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 
-const VERSAO = '1.2.0-api-atlas';
+const VERSAO = '1.3.0-api-atlas';
 
 const CONFIG = {
   porta: Number(process.env.ATLAS_PORTA || 8787),
@@ -249,7 +249,7 @@ async function chamarRpc(nome, token, corpo) {
   }
   try {
     const parsed = JSON.parse(texto);
-    return nome === 'atlas_v2_can_storage_action' ? parsed.allowed === true : parsed.data;
+    return nome === 'atlas_v2_can_storage_action' ? parsed : parsed.data;
   } catch (_) { return null; }
 }
 
@@ -263,15 +263,32 @@ async function autorizarAcao(corpo, acao) {
   if (!permissao) throw new ErroAtlas('Acao sem permissao configurada.', 500);
   const token = String(corpo.authToken || '').trim();
   if (!token) throw new ErroAtlas('Sessao do Atlas ausente. Entre novamente no sistema.', 401);
-  const permitido = await chamarRpc('atlas_v2_can_storage_action', token, {
+  const resposta = await chamarRpc('atlas_v2_can_storage_action', token, {
     p_board_id: corpo.boardId || null,
     p_connection_id: corpo.connectionId || null,
     p_action: permissao,
   });
-  if (permitido !== true) {
+  if (resposta?.allowed !== true) {
     throw new ErroAtlas('Seu usuario nao possui permissao para esta operacao.', 403);
   }
+  // A API devolve a pasta registrada na conexao autorizada. Fica numa chave
+  // Symbol: nada vindo do JSON do navegador consegue preencher ou trocar.
+  if (Object.hasOwn(resposta, 'rootFolderId')) {
+    corpo[RAIZ_CONFIRMADA] = resposta.rootFolderId == null ? '' : String(resposta.rootFolderId);
+  }
   return token;
+}
+
+const RAIZ_CONFIRMADA = Symbol('raizConfirmada');
+
+/**
+ * Raiz do setor para gravar e conferir: a que a API confirmou para a conexao.
+ * So se a API ainda nao informa (banco sem a 011) vale o rootFolderId do
+ * navegador, como antes - e isso fica registrado no log de acesso.
+ */
+function raizEsperada(corpo) {
+  if (Object.hasOwn(corpo, RAIZ_CONFIRMADA)) return corpo[RAIZ_CONFIRMADA];
+  return String(corpo.rootFolderId || '');
 }
 
 /**
@@ -299,6 +316,9 @@ async function arquivosAutorizados(corpo, ids, capacidade) {
 /**
  * Contencao por setor.
  *
+ * A raiz comparada e a que a API confirmou para a conexao autorizada (ver
+ * raizEsperada), nunca o rootFolderId cru do navegador.
+ *
  * O conector do Drive recusava qualquer arquivo fora da pasta raiz da conexao -
  * uma segunda camada alem da permissao do banco. Aqui vale o mesmo: se o
  * arquivo foi gravado por este servico e guarda a raiz do setor, ela tem de
@@ -313,7 +333,12 @@ async function arquivosAutorizados(corpo, ids, capacidade) {
 function conferirRaiz(meta, corpo) {
   const raizDoArquivo = String(meta?.raiz || '');
   if (!raizDoArquivo) return true;
-  return raizDoArquivo === String(corpo.rootFolderId || '');
+  // Gravado pela MESMA conexao que a API acabou de autorizar: vale mesmo que
+  // a pasta registrada nela tenha mudado depois (conexao reconfigurada).
+  const conexaoDoArquivo = String(meta?.connectionId || '');
+  if (conexaoDoArquivo && conexaoDoArquivo === String(corpo.connectionId || '')) return true;
+  // Conexao recriada (id novo) com a mesma pasta continua valendo pela raiz.
+  return raizDoArquivo === raizEsperada(corpo);
 }
 
 async function exigirArquivoAutorizado(corpo, id, capacidade) {
@@ -365,6 +390,8 @@ const acoes = {
     return {
       success: true,
       writable: true,
+      // Eco do pedido: o teste de conexao roda ANTES da conexao existir (nao
+      // ha pasta registrada para confirmar) e nao toca em arquivo nenhum.
       folderId: String(corpo.rootFolderId || ''),
       folderName: 'Armazenamento do servidor Proxxima',
       connectorVersion: VERSAO,
@@ -409,7 +436,7 @@ const acoes = {
       sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
       caminho: caminhoLogico(corpo),
       connectionId: String(corpo.connectionId || ''),
-      raiz: String(corpo.rootFolderId || ''),
+      raiz: raizEsperada(corpo),
       boardId: String(corpo.boardId || ''),
       criadoEm: new Date().toISOString(),
       naLixeira: false,
@@ -706,7 +733,9 @@ const servidor = http.createServer(async (req, res) => {
       status: res.statusCode,
       ms: Date.now() - comecou,
       arquivo: trilha.arquivo,
-      raiz: trilha.raiz,
+      raiz: trilha.corpo && Object.hasOwn(trilha.corpo, RAIZ_CONFIRMADA)
+        ? trilha.corpo[RAIZ_CONFIRMADA]
+        : (trilha.raiz ? `${trilha.raiz} (navegador)` : null),
       motivo: trilha.motivo,
     });
   });
@@ -755,6 +784,7 @@ const servidor = http.createServer(async (req, res) => {
       trilha.acao = acao || '(vazia)';
       trilha.arquivo = corpo.fileId || (Array.isArray(corpo.fileIds) ? corpo.fileIds[0] : null);
       trilha.raiz = corpo.rootFolderId || null;
+      trilha.corpo = corpo;
       const executar = acoes[acao];
       if (!executar) throw new ErroAtlas(`Acao desconhecida: ${acao || '(vazia)'}`);
       return responderJson(res, 200, await executar(corpo));

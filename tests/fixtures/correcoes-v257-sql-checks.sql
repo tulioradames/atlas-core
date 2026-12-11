@@ -238,5 +238,30 @@ end $$;
 reset role;
 rollback to savepoint s_dm;
 
+-- ---------------------------------------------------------------------------
+-- 13. Raiz da conexao so sai para quem a acao foi liberada.
+-- ---------------------------------------------------------------------------
+select set_config('atlas.user_id','00000000-0000-0000-0000-0000000000a1',true);
+savepoint s_raiz;
+set local role atlas_app_user;
+do $$
+declare v_conexao uuid;
+begin
+  select id into v_conexao from public.atlas_v2_storage_connections where centralizado;
+  if v_conexao is null then raise exception 'FALHA 13: montagem sem conexao central'; end if;
+  if public.atlas_v2_storage_connection_root('30000000-0000-0000-0000-000000000001', v_conexao, 'upload') is distinct from 'x' then
+    raise exception 'FALHA 13: Root nao recebeu a raiz da conexao central';
+  end if;
+  if public.atlas_v2_storage_connection_root('30000000-0000-0000-0000-000000000001', gen_random_uuid(), 'upload') is not null then
+    raise exception 'FALHA 13: conexao inexistente devolveu raiz';
+  end if;
+  perform set_config('atlas.user_id','00000000-0000-0000-0000-0000000000b1',true);
+  if public.atlas_v2_storage_connection_root('30000000-0000-0000-0000-000000000001', v_conexao, 'upload') is not null then
+    raise exception 'FALHA 13: visao sem edicao recebeu raiz para envio';
+  end if;
+end $$;
+reset role;
+rollback to savepoint s_raiz;
+
 select 'CONFERENCIAS 011 OK' as resultado;
 rollback;

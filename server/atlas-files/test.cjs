@@ -9,13 +9,18 @@ const crypto = require('node:crypto');
 (async () => {
   const data = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-files-test-'));
   const permissions = [];
+  // Pasta registrada em cada conexao, como a API devolve na autorizacao.
+  // 'antiga' simula API sem a 011 (nao informa a raiz).
+  const roots = { connection: 'raiz-real', recriada: 'raiz-real', outra: 'outra-raiz', reconfigurada: 'pasta-nova' };
   const api = http.createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
     res.setHeader('content-type', 'application/json');
     if (req.url.endsWith('/authorize')) {
       permissions.push(body.action);
-      res.end(JSON.stringify({ allowed: ['upload','preview','delete_secure','restore_secure','move','testconnection'].includes(body.action) }));
+      const allowed = ['upload','preview','delete_secure','restore_secure','move','testconnection'].includes(body.action);
+      res.end(JSON.stringify(allowed && Object.hasOwn(roots, body.connectionId)
+        ? { allowed, rootFolderId: roots[body.connectionId] } : { allowed }));
     } else res.end(JSON.stringify({ data: body.fileIds.map((file_id) => ({ file_id })) }));
   });
   await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
@@ -87,6 +92,25 @@ const crypto = require('node:crypto');
     const own = await fetch(`http://127.0.0.1:${port}/conector`, { method: 'OPTIONS', headers: { Origin: `http://127.0.0.1:${port}` } });
     assert.equal(own.headers.get('access-control-allow-origin'), `http://127.0.0.1:${port}`);
     console.log('PASS: links com validade, link legado, lixeira e CORS restrito');
+
+    // Raiz do setor: vem da API (pasta da conexao autorizada), nao do navegador.
+    const forged = await call('upload', { nomeArquivo: 'raiz.png', mimeType: 'image/png', base64: png.toString('base64'), rootFolderId: 'forjada' });
+    assert.equal(forged.status, 200);
+    const rootId = forged.body.fileId;
+    const rootMeta = JSON.parse(await fs.readFile(path.join(data, 'blobs', rootId.slice(0, 2), `${rootId}.json`), 'utf8'));
+    assert.equal(rootMeta.raiz, 'raiz-real', 'upload grava a raiz confirmada pela API, nao a do navegador');
+    assert.equal((await call('preview', { fileId: rootId, rootFolderId: 'qualquer' })).status, 200, 'mesma conexao: rootFolderId do navegador e ignorado');
+    const otherSector = await call('preview', { fileId: rootId, connectionId: 'outra', rootFolderId: 'raiz-real' });
+    assert.equal(otherSector.status, 403, 'outra conexao nao passa forjando o rootFolderId');
+    assert.equal((await call('link', { fileId: rootId, connectionId: 'outra', rootFolderId: 'raiz-real' })).status, 403);
+    assert.equal((await call('preview', { fileId: rootId, connectionId: 'recriada', rootFolderId: 'forjada' })).status, 200, 'conexao recriada com a mesma pasta continua abrindo');
+    roots.connection = 'pasta-trocada';
+    assert.equal((await call('preview', { fileId: rootId })).status, 200, 'conexao reconfigurada continua abrindo o que gravou');
+    roots.connection = 'raiz-real';
+    assert.equal((await call('delete', { fileIds: [rootId], connectionId: 'outra', rootFolderId: 'raiz-real' })).body.deleted.length, 0);
+    assert.equal((await call('preview', { fileId: rootId, connectionId: 'antiga', rootFolderId: 'outra' })).status, 403, 'API sem a raiz: vale o valor antigo');
+    assert.equal((await call('preview', { fileId: rootId, connectionId: 'antiga', rootFolderId: 'raiz-real' })).status, 200);
+    console.log('PASS: raiz do setor confirmada pela API, conexao recriada/reconfigurada e API antiga');
   } finally {
     child.kill();
     await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));

@@ -74,6 +74,11 @@ conferir('12: teste de banco nao remove a CHECK por conta propria (prova que a 0
 conferir('12: teste de banco insere regra por setor, coluna e elemento',
   /access_rules\(user_id,group_id,nivel\)/.test(fixture) && /access_rules\(user_id,column_id,nivel\)/.test(fixture)
   && /access_rules\(user_id,item_id,nivel\)/.test(fixture));
+conferir('13: raiz da conexao so sai depois de atlas_v2_can_storage_action',
+  /atlas_v2_storage_connection_root[\s\S]{0,400}atlas_v2_can_storage_action\(p_board_id, p_connection_id, p_action\)/.test(sql));
+conferir('13: raiz da conexao executavel so por atlas_app_user',
+  /revoke all on function public\.atlas_v2_storage_connection_root\(uuid,uuid,text\) from public;/.test(sql)
+  && /grant execute on function public\.atlas_v2_storage_connection_root\(uuid,uuid,text\) to atlas_app_user;/.test(sql));
 const baseline = read('supabase/BASELINE_PRODUCAO.sql');
 conferir('12: BASELINE de producao ainda traz a CHECK antiga (motivo do item 12)',
   baseline.includes('CONSTRAINT atlas_v2_access_rules_single_scope_check'));

@@ -101,7 +101,7 @@ const migration = 'server/atlas-api/sql/011_correcoes_revisao_2026_12.sql';
   const checks = await db.exec(read('tests/fixtures/correcoes-v257-sql-checks.sql'));
   const ok = checks.some((result) => (result.rows || []).some((row) => row.resultado === 'CONFERENCIAS 011 OK'));
   if (!ok) throw new Error('As conferencias da 011 nao chegaram ao fim.');
-  console.log('PASS correcoes v257 database: cadeia real + 011 idempotente + conferencias 1,2,3,5,6,7,9,10,12');
+  console.log('PASS correcoes v257 database: cadeia real + 011 idempotente + conferencias 1,2,3,5,6,7,9,10,12,13');
   await db.close();
 })().catch((error) => {
   console.error(error);
