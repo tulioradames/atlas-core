@@ -1,0 +1,165 @@
+// Regressoes da revisao de frontend: cada bloco extrai a funcao REAL de
+// js/v2.js (ou o trecho de service-worker.js) e testa o comportamento.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const app = fs.readFileSync(path.join(root, 'js', 'v2.js'), 'utf8').replace(/\r\n/g, '\n');
+const sw = fs.readFileSync(path.join(root, 'service-worker.js'), 'utf8').replace(/\r\n/g, '\n');
+
+function extract(name) {
+  const marker = new RegExp(`\\n  (?:async )?function ${name}\\(`);
+  const match = marker.exec(app);
+  assert(match, `Função ${name} não encontrada em js/v2.js.`);
+  const start = match.index + 1;
+  const end = app.indexOf('\n  }\n', start);
+  assert(end > start, `Fim de ${name} não encontrado.`);
+  return app.slice(start, end + 4);
+}
+
+function build(names, deps = {}, exportName = names[names.length - 1]) {
+  const keys = Object.keys(deps);
+  // eslint-disable-next-line no-new-func
+  return new Function(...keys, `${names.map(extract).join('\n')}\nreturn ${exportName};`)(...keys.map((key) => deps[key]));
+}
+
+// 1. Duplicar item nao copia anexos persistidos (mesmo fileId do original).
+{
+  let counter = 0;
+  const duplicateItemTree = build(['parseImageValue', 'rawAttachmentIsDurable', 'stripDurableAttachmentValues', 'duplicateItemTree'], {
+    deepClone: (value) => JSON.parse(JSON.stringify(value)),
+    id: (prefix) => `${prefix}-${++counter}`,
+  });
+  const source = {
+    id: 'i1', name: 'Poste', parentId: null,
+    values: {
+      foto: [{ attachmentId: 'a1', fileId: 'F1', name: 'x.jpg' }, { url: 'https://exemplo/link.jpg' }],
+      doc: JSON.stringify([{ fileId: 'F2', name: 'y.pdf' }]),
+      texto: 'mantido',
+    },
+    subitems: [{ id: 's1', name: 'Sub', parentId: 'i1', values: { foto: [{ attachment_id: 'a3', file_id: 'F3' }] }, subitems: [] }],
+  };
+  const stats = { stripped: 0 };
+  const copy = duplicateItemTree(source, null, true, { attachmentColumnIds: new Set(['foto', 'doc']), stats });
+  assert.equal(copy.name, 'Poste - cópia');
+  assert.notEqual(copy.id, 'i1');
+  assert.deepEqual(copy.values.foto, [{ url: 'https://exemplo/link.jpg' }]);
+  assert.equal(copy.values.doc, '');
+  assert.equal(copy.values.texto, 'mantido');
+  assert.deepEqual(copy.subitems[0].values.foto, []);
+  assert.equal(stats.stripped, 3);
+  assert.equal(source.values.foto.length, 2, 'O original não pode ser alterado.');
+}
+
+// 1b. Lixeira do Drive ignora fileId ainda referenciado fora do escopo excluido.
+{
+  const boards = [{ board: { columns: [{ id: 'foto', type: 'image' }], groups: [{ items: [
+    { id: 'orig', values: { foto: [{ fileId: 'F1' }] }, subitems: [] },
+    { id: 'copia', values: { foto: [{ fileId: 'F1' }, { fileId: 'F9' }] }, subitems: [] },
+  ] }] } }];
+  const filter = build(['parseImageValue', 'attachmentFileReferences', 'withoutSharedAttachmentFiles'], {
+    allBoards: () => boards,
+    normalizeImageEntries: (value) => (Array.isArray(value) ? value : []).map((entry) => ({ fileId: entry.fileId || '' })),
+  });
+  const rows = [{ file_id: 'F1' }, { file_id: 'F9' }];
+  assert.deepEqual(filter(rows, new Set(['copia::foto'])), [{ file_id: 'F9' }]);
+  assert.deepEqual(filter(rows, new Set(['copia::foto', 'orig::foto'])), rows);
+}
+
+// 7/15. KMZ: vinculo por indice de linha, chaves reservadas e limite do .kml.
+{
+  assert(app.includes('(mainType && parentIndex >= 0 ? createdByRowIndex.get(parentIndex) : null)'), 'Subitem do KMZ precisa ir para o pai da linha planejada.');
+  const kmz = fs.readFileSync(path.join(root, 'js', 'kmz-import.js'), 'utf8');
+  assert(kmz.includes("RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])") && kmz.includes('RESERVED_KEYS.has(key)'), 'Chave __proto__ precisa ser ignorada.');
+  assert(kmz.includes("new TextDecoder('windows-1252')") && kmz.includes('O arquivo KML precisa estar em UTF-8'), 'KML fora de UTF-8 precisa de mensagem amigável.');
+  assert(kmz.includes("O arquivo KML ultrapassa o limite de 20 MB."), 'Limite de 20 MB também vale para .kml.');
+}
+
+// 8. "0,500" e 0,5 (virgula unica e sempre decimal).
+{
+  const parseImportNumber = build(['parseImportNumber']);
+  assert.equal(parseImportNumber('0,500'), 0.5);
+  assert.equal(parseImportNumber('1,250'), 1.25);
+  assert.equal(parseImportNumber('1.234,56'), 1234.56);
+  assert.equal(parseImportNumber('1,234,567'), 1234567);
+  assert.equal(parseImportNumber('12'), 12);
+}
+
+// 15. Numeros de formula sem notacao exponencial.
+{
+  const literal = build(['formulaNumberLiteral']);
+  for (const value of [1e-7, -2.5e-9, 0.1, 42, 1e21]) {
+    const text = literal(value);
+    assert(!/e/i.test(text), `${value} virou ${text}`);
+    assert.equal(Number(text), value);
+  }
+  assert(app.includes("(typeof result === 'number' ? formulaNumberLiteral(result) : String(result))"), 'ERRO de agregação não pode virar 0.');
+}
+
+// 2. Falha de sincronizacao: fila marcada, nova tentativa com espera crescente.
+{
+  const timers = [];
+  const runtime = { remoteSyncQueued: true, remoteSyncFailures: 1 };
+  let scheduled = 0;
+  const retry = build(['scheduleRemoteSyncRetry'], {
+    runtime,
+    REMOTE_SYNC_RETRY_LIMIT: 8,
+    navigator: { onLine: true },
+    setTimeout: (fn, delay) => { timers.push({ fn, delay }); return timers.length; },
+    clearTimeout: () => {},
+    scheduleRemoteSync: () => { scheduled += 1; },
+  });
+  retry();
+  assert.equal(timers[0].delay, 2000);
+  runtime.remoteSyncFailures = 3; retry();
+  assert.equal(timers[1].delay, 8000);
+  runtime.remoteSyncFailures = 9; retry();
+  assert.equal(timers.length, 2, 'Depois do limite não agenda mais (o evento online ainda tenta).');
+  timers[1].fn();
+  assert.equal(scheduled, 1);
+  const sync = extract('syncRemoteData');
+  assert(/catch \(error\) \{[\s\S]*runtime\.remoteSyncQueued = true;[\s\S]*runtime\.remoteSyncFailedPending = true;/.test(sync), 'Falha de sync precisa marcar a fila.');
+  assert(/preserveUnsyncedRecovery\(pendingRecoveryDiff\(changes, removals, previous\)\)/.test(sync), 'O diff pendente precisa ir para a recuperação local.');
+  const refresh = extract('refreshRemoteApplication');
+  assert(/if \(runtime\.remoteSyncFailedPending && runtime\.remoteReady\) \{\s*runtime\.remoteRefreshQueued = true;\s*return;/.test(refresh), 'Recarga do servidor não pode sobrescrever diff pendente.');
+  assert(/\|\| runtime\.itemValueRpcInFlight > 0/.test(extract('hasUnsavedWork')), 'RPC de valor em voo precisa contar como trabalho não salvo.');
+}
+
+// 2b. Recuperacao: diff guardado so com a linha de base das chaves alteradas.
+{
+  const pending = build(['pendingRecoveryDiff'], { remoteKey: (table, row) => String(row.id) });
+  const result = pending({ t: [{ id: 'a', v: 2 }] }, { t: ['b'] }, { t: [{ id: 'a', v: 1 }, { id: 'b' }, { id: 'c' }] });
+  assert.deepEqual(result.previous.t.map((row) => row.id), ['a', 'b']);
+}
+
+// 5. Calendario desktop em UTC e "hoje" pela data local.
+{
+  const calendar = extract('renderCalendar');
+  assert(calendar.includes('Date.UTC(month.getFullYear(), month.getMonth(), gridStartDay + index)'), 'Dias da grade precisam ser UTC.');
+  assert(!calendar.includes("new Date().toISOString().slice(0, 10)"), 'Hoje não pode vir de toISOString (UTC).');
+}
+
+// 6/12. Confirmacoes e acessibilidade.
+{
+  assert(app.includes("'viewer-remove': () => askRemoveViewerImage(target)"), 'Remover anexo precisa de confirmação.');
+  assert(app.includes("'delete-column': () => { void openDeleteColumnModal(target.dataset.columnId); }"), 'Excluir coluna precisa de confirmação.');
+  assert(app.includes("'overlay-backdrop': requestDismissOverlay"), 'Clique fora precisa conferir dados digitados.');
+  assert(extract('toast').includes("if (error) entry.setAttribute('role', 'alert');"), 'Erro precisa ser role=alert.');
+  assert(extract('toast').includes('if (!error) setTimeout(() => entry.remove(), 2600);'), 'Erro deve persistir até ser fechado.');
+  assert(extract('openModal').includes('aria-labelledby="atlas-v2-overlay-title"'), 'Modal sem aria-labelledby.');
+}
+
+// 10. Service worker so grava a casca do app como ./index.html.
+{
+  const match = sw.match(/const isAppShell = (\/.*\/)\.test\(url\.pathname\);/);
+  assert(match, 'isAppShell não encontrado no service worker.');
+  // eslint-disable-next-line no-eval
+  const shell = eval(match[1]);
+  assert(shell.test('/') && shell.test('/atlas/') && shell.test('/index.html'));
+  assert(!shell.test('/manual.html') && !shell.test('/formularios/abc') && !shell.test('/v2.html'));
+  assert(sw.includes("if (url.pathname.includes('/atlas-api/')) return;"), 'API não pode passar pelo cache.');
+  assert(/response\.ok && isAppShell/.test(sw));
+}
+
+console.log('PASS correções de frontend: anexos em cópias, sync pendente, importação, fórmulas, calendário, confirmações e service worker');
