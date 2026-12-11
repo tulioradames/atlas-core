@@ -2121,6 +2121,16 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       }
       patched = true;
     });
+    if (patched && context.board.columns.some((entry) => entry.type === 'formula')) {
+      // O patch leve trocava so a celula alterada: formulas do proprio item
+      // (e as de agregacao do elemento pai) continuavam com o valor antigo.
+      try {
+        updateFormulaCellsLive(context.found.item.id);
+        if (context.found.parent?.id) updateFormulaCellsLive(context.found.parent.id);
+      } catch (error) {
+        console.warn('Atlas V2: falha ao recalcular fórmulas em tempo real.', error);
+      }
+    }
     if (patched) scheduleBootstrapCacheWrite(runtime.data);
     return patched;
   }
@@ -8980,7 +8990,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
           ? aggregateBoardColumn(boardEntry, columnEntry, aggregateCall.name, colMatch[1], visited)
           : aggregateSubitemColumn(boardEntry, itemEntry, aggregateCall.name, colMatch[1]))
         : 'ERRO';
-      return expression.slice(0, aggregateCall.start) + String(result) + expression.slice(aggregateCall.end);
+      return expression.slice(0, aggregateCall.start) + (typeof result === 'number' ? formulaNumberLiteral(result) : String(result)) + expression.slice(aggregateCall.end);
     }
     const seCall = findInnermostFormulaCall(expression, 'SE');
     if (seCall) {
@@ -8996,6 +9006,17 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       return expression.slice(0, seCall.start) + `(${replacement})` + expression.slice(seCall.end);
     }
     return null;
+  }
+
+  // String(1e-7) e "1e-7": o "e" quebrava o tokenizador da aritmetica e a
+  // formula inteira virava erro. Serializa sempre sem expoente.
+  function formulaNumberLiteral(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return '0';
+    const text = String(numeric);
+    if (!/e/i.test(text)) return text;
+    if (Math.abs(numeric) >= 1e21) return BigInt(Math.round(numeric)).toString();
+    return numeric.toFixed(100).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
   }
 
   // Avaliador aritmetico pequeno e deterministico. Formula antes usava
@@ -9105,7 +9126,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         // que Number() nao converte (fica NaN e cairia sempre em '0', mesmo
         // marcado). Precisa virar 1/0 antes de tentar converter como numero.
         const numeric = typeof value === 'boolean' ? (value ? 1 : 0) : Number(String(value ?? '').replace(',', '.'));
-        return Number.isFinite(numeric) ? String(numeric) : '0';
+        return Number.isFinite(numeric) ? formulaNumberLiteral(numeric) : '0';
       });
       return evaluateFormulaArithmetic(replaced);
     } finally {
@@ -10323,6 +10344,24 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     toast(connected ? 'Confirmando o elemento no banco...' : 'Preparando imagens no modo local...');
     setOperationProgress(imageColumn ? 'Enviando imagens' : 'Enviando arquivos', 2, `${files.length} arquivo(s)`);
     const added = [];
+    // Cada envio leva segundos: nesse meio tempo uma recarga do servidor pode
+    // trocar runtime.data (o item capturado fica orfao) e o tempo real pode
+    // acrescentar anexos de outra pessoa. Por isso o item e re-resolvido pelo
+    // id e a celula e montada a partir do valor ATUAL, sem duplicar o que o
+    // tempo real ja trouxe.
+    const writeAddedAttachments = () => {
+      const live = findItemContextById(found.item.id);
+      if (live?.found?.item) {
+        context = live;
+        found = live.found;
+      }
+      const entryKey = (entry) => realtimeImageSignature(entry) || String(entry?.id || '');
+      const addedKeys = new Set(added.map(entryKey).filter(Boolean));
+      const base = normalizeImageEntries(found.item.values?.[columnEntry.id])
+        .filter((entry) => !addedKeys.has(entryKey(entry)));
+      if (!found.item.values) found.item.values = {};
+      found.item.values[columnEntry.id] = [...base, ...added];
+    };
     target.disabled = true;
     try {
       if (connected) {
@@ -10348,7 +10387,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         }
         // Gravar na celula a cada arquivo concluido, e nao so no final: assim uma
         // falha no meio do lote nao apaga da tela o que ja foi enviado de fato.
-        found.item.values[columnEntry.id] = [...current, ...added];
+        writeAddedAttachments();
         setOperationProgress(`${file.name} concluído`, fileBase + fileShare, `${fileIndex + 1} de ${files.length}`);
       }
       if (connected) {
@@ -13669,9 +13708,9 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         ? cleaned.replace(/\./g, '').replace(',', '.')
         : cleaned.replace(/,/g, '');
     } else if (lastComma >= 0) {
-      // Apenas virgula: decimal no padrao brasileiro, exceto quando ha varias
-      // virgulas (milhar) ou exatamente tres casas apos uma unica virgula.
-      normalized = occurrences(',') === 1 && digitsAfter(lastComma) !== 3
+      // Apenas virgula: decimal no padrao brasileiro ("0,500" = 0,5). Varias
+      // virgulas so podem ser separador de milhar.
+      normalized = occurrences(',') === 1
         ? cleaned.replace(',', '.')
         : cleaned.replace(/,/g, '');
     } else if (lastDot >= 0) {
@@ -13978,7 +14017,11 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     let skipped = 0;
     closeOverlay();
     setOperationProgress('Organizando dados do arquivo', 5, `0 de ${preview.rows.length}`);
-    importRows.forEach(({ row, parentIndex }, rowIndex) => {
+    // KMZ com tipo principal: o vinculo vem por indice de linha (plan), nao
+    // por nome. Dois itens principais com o mesmo nome recebiam todos os
+    // subitens no primeiro deles.
+    const createdByRowIndex = new Map();
+    importRows.forEach(({ row, index: sourceIndex, parentIndex }, rowIndex) => {
       const name = String(row[nameHeader] || 'Item importado').trim() || 'Item importado';
       const groupValue = sameGroup ? '' : groupHeader ? row[groupHeader] : '';
       const parentName = mainType
@@ -14003,7 +14046,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       });
       if (parentName) {
         const parentKey = `${target.id}:${normalizeSearchText(parentName)}`;
-        let parent = importedParents.get(parentKey)
+        let parent = (mainType && parentIndex >= 0 ? createdByRowIndex.get(parentIndex) : null)
+          || importedParents.get(parentKey)
           || target.items.find((entry) => normalizeSearchText(entry.name) === normalizeSearchText(parentName));
         if (!parent) {
           parent = item(id('item'), target.id, parentName, {});
@@ -14020,6 +14064,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       } else {
         newItem.order = nextItemOrder(target.items);
         target.items.push(newItem);
+        if (Number.isInteger(sourceIndex)) createdByRowIndex.set(sourceIndex, newItem);
       }
       createdIds.push(newItem.id);
       existingNames.add(duplicateKey);
