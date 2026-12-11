@@ -2,7 +2,7 @@
 
 const net = require('node:net');
 
-// Limitador em memoria compartilhado por auth, social e storage. Cada chave
+// Limitador em memoria compartilhado por auth, social, storage e ajuda. Cada chave
 // guarda um contador por janela; quando o mapa enche, removemos primeiro as
 // janelas vencidas e depois as mais antigas, para que um volume grande de IPs
 // novos nunca bloqueie todo mundo.
@@ -65,7 +65,15 @@ function createRateLimiter(options = {}) {
     return entry.count <= maximum;
   }
 
-  return { hit, size: () => entries.size, clear: () => entries.clear() };
+  // Consulta sem contar: `amount` a mais ainda caberia no limite? Serve para
+  // quem precisa conferir varios limites antes de gastar qualquer um deles.
+  function allows(key, maximum, amount = 1) {
+    const entry = entries.get(key);
+    const count = entry && entry.until > clock() ? entry.count : 0;
+    return count + amount <= maximum;
+  }
+
+  return { hit, allows, size: () => entries.size, clear: () => entries.clear() };
 }
 
 module.exports = { createRateLimiter, clientAddress, parseTrustedProxies, normalizeAddress };

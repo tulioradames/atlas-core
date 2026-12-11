@@ -60,3 +60,22 @@ test('busca recupera importacao e nao inventa contexto desconhecido', () => {
   assert.equal(retrieve('meteorologia interplanetaria').length, 0);
   assert(retrieve('importacao planilha').some(entry => entry.id === 'importacao'));
 });
+test('limites seguem as janelas antigas: usuario por 60 s, global por minuto e dia', async () => {
+  let clock = Date.UTC(2026, 11, 11, 10, 0, 30);
+  const api = setup({ now: () => clock });
+  const ask = id => api.handle(request({}), response(), { user: { id } });
+  await ask('a'); await ask('a');
+  await assert.rejects(ask('a'), { status: 429 });
+  await ask('b');
+  await assert.rejects(ask('c'), { status: 429 }, 'terceira do minuto esgota o global');
+  clock += 30000; // novo minuto-calendario, mas ainda nos 60 s de 'a'
+  await assert.rejects(ask('a'), { status: 429 });
+  await ask('c');
+  clock += 31000; // 61 s depois da primeira de 'a'
+  await ask('a');
+  for (let index = 0; index < 95; index++) { if (index % 3 === 0) clock += 60000; await ask(`d${index}`); }
+  clock += 60000;
+  await assert.rejects(ask('e'), { status: 429 }, 'cem por dia');
+  clock = Date.UTC(2026, 11, 12, 0, 0, 1);
+  await ask('e');
+});
