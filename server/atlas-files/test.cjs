@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const crypto = require('node:crypto');
 (async () => {
   const data = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-files-test-'));
   const permissions = [];
@@ -54,6 +55,38 @@ const { spawn } = require('node:child_process');
     assert.equal(unauthenticated.status, 401);
     assert.deepEqual(permissions, ['upload','delete_secure','restore_secure','delete_secure','restore_secure','upload','upload']);
     console.log('PASS: upload, delete, restore, aliases, cleanup, token invalido e sessao obrigatoria');
+
+    // Links: legado, com validade, vencido, adulterado e arquivo na lixeira.
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+    const image = await call('upload', { nomeArquivo: 'foto.png', mimeType: 'image/png', base64: png.toString('base64') });
+    assert.equal(image.status, 200);
+    const imageId = image.body.fileId;
+    const legacy = await fetch(image.body.url);
+    assert.equal(legacy.status, 200);
+    assert.deepEqual(Buffer.from(await legacy.arrayBuffer()), png);
+    const signed = await call('link', { fileId: imageId });
+    assert.equal(signed.status, 200, JSON.stringify(signed));
+    assert.match(signed.body.url, /\?exp=\d+$/);
+    assert.equal((await fetch(signed.body.url)).status, 200);
+    const tampered = signed.body.url.replace(/exp=(\d+)$/, (_, exp) => `exp=${Number(exp) + 1000}`);
+    assert.equal((await fetch(tampered)).status, 403);
+    const past = Math.floor(Date.now() / 1000) - 10;
+    const pastSignature = crypto.createHmac('sha256', 'integration-test-only').update(`arquivo:${imageId}:${past}`).digest('hex').slice(0, 32);
+    assert.equal((await fetch(`http://127.0.0.1:${port}/arquivos/f/${imageId}/${pastSignature}?exp=${past}`)).status, 410);
+    assert.equal((await call('delete', { fileIds: [imageId] })).status, 200);
+    assert.equal((await fetch(image.body.url)).status, 404, 'arquivo na lixeira nao e entregue pelo link legado');
+    assert.equal((await fetch(signed.body.url)).status, 404, 'arquivo na lixeira nao e entregue pelo link novo');
+    assert.equal((await call('preview', { fileId: imageId })).status, 404);
+    assert.equal((await call('link', { fileId: imageId })).status, 404);
+    assert.equal((await call('restore', { fileIds: [imageId] })).status, 200);
+    assert.equal((await call('preview', { fileId: imageId })).status, 200);
+
+    // CORS: so a origem configurada (por padrao, a de ATLAS_BASE_PUBLICA).
+    const foreign = await fetch(`http://127.0.0.1:${port}/conector`, { method: 'OPTIONS', headers: { Origin: 'https://atacante.example' } });
+    assert.equal(foreign.headers.get('access-control-allow-origin'), null);
+    const own = await fetch(`http://127.0.0.1:${port}/conector`, { method: 'OPTIONS', headers: { Origin: `http://127.0.0.1:${port}` } });
+    assert.equal(own.headers.get('access-control-allow-origin'), `http://127.0.0.1:${port}`);
+    console.log('PASS: links com validade, link legado, lixeira e CORS restrito');
   } finally {
     child.kill();
     await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
