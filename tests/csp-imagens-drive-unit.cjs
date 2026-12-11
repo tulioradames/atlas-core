@@ -50,7 +50,12 @@ assert(workerSecurity.includes("url.hostname.startsWith('SEU-WORKER-HOMOLOG.')")
   && workerSecurity.includes('https://homolog.seu-backend.exemplo.com.br')
   && workerSecurity.includes('https://seu-backend.exemplo.com.br'), 'Worker nao separa os backends de homologacao e producao.');
 assert(workerSecurity.includes("url.pathname.startsWith('/atlas-api/')")
-  && workerSecurity.includes('new Request(`${backend}${url.pathname}${url.search}`, request)'), 'Worker nao encaminha a API pela mesma origem do aplicativo.');
+  && workerSecurity.includes('backendRequest(`${backend}${url.pathname}${url.search}`, request, env)')
+  && workerSecurity.includes('new Request(target, request)'), 'Worker nao encaminha a API pela mesma origem do aplicativo.');
+// IP real para os limites da API: so com o segredo, e nunca o que o navegador mandar.
+assert(workerSecurity.includes("upstream.headers.delete('X-Atlas-Client-IP')")
+  && workerSecurity.includes("upstream.headers.delete('X-Atlas-Proxy-Secret')")
+  && /if \(secret && clientIp\)/.test(workerSecurity), 'Worker nao repassa o IP do cliente com segredo.');
 
 // ---------------------------------------------------------------------------
 // 2. Interpretar a diretiva e aplicar a URLs reais.

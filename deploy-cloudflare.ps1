@@ -351,6 +351,10 @@ $metadataTable = @{
   bindings = @(
     @{ name = "ASSETS"; type = "assets" }
   )
+  # Mantem os segredos ja cadastrados no Worker (ex.: ATLAS_PROXY_SECRET,
+  # criado no painel ou com "wrangler secret put"); sem isto a publicacao os
+  # apagaria.
+  keep_bindings = @("secret_text")
   assets = @{
     jwt = $completionJwt
     config = @{

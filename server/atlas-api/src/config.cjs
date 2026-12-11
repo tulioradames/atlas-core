@@ -25,8 +25,11 @@ function loadConfig() {
     allowedOrigins: new Set(String(process.env.ATLAS_ALLOWED_ORIGINS || '')
       .split(',').map((entry) => entry.trim()).filter(Boolean)),
     sessionDays: integer('ATLAS_SESSION_DAYS', 7, 1, 90),
-    // IPs dos proxies (socket TCP) cujo X-Forwarded-For pode ser confiado.
+    // IPs dos proxies (socket TCP) cujo CF-Connecting-IP/X-Forwarded-For pode
+    // ser confiado.
     trustedProxies: parseTrustedProxies(process.env.ATLAS_TRUSTED_PROXIES || ''),
+    // Segredo compartilhado com o Worker: so com ele X-Atlas-Client-IP vale.
+    proxySecret: String(process.env.ATLAS_PROXY_SECRET || ''),
     filesRoot,
     help: {
       keyFile: String(process.env.ATLAS_HELP_KEY_FILE || '').trim(),

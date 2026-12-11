@@ -17,7 +17,7 @@ Module._load = function load(request, ...rest) {
   return originalLoad.call(this, request, ...rest);
 };
 const { createAuth, MAX_CODE_ATTEMPTS } = require('../src/auth.cjs');
-const { createRateLimiter, clientAddress } = require('../src/rate-limit.cjs');
+const { createRateLimiter, clientAddress, clientAddressOptions } = require('../src/rate-limit.cjs');
 Module._load = originalLoad;
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -98,6 +98,10 @@ function fakeDatabase() {
       const rows = state.accounts.filter((row) => row.email === params[0]);
       return { rows: clone(rows), rowCount: rows.length };
     }
+    if (text.startsWith('select a.* from public.atlas_accounts a where lower(a.email) = $1')) {
+      const rows = state.accounts.filter((row) => row.email === params[0]);
+      return { rows: clone(rows), rowCount: rows.length };
+    }
     if (text.startsWith('select password_hash from public.atlas_accounts')) {
       const rows = state.accounts.filter((row) => row.id === params[0]);
       return { rows: clone(rows), rowCount: rows.length };
@@ -141,7 +145,8 @@ function fakeDatabase() {
 function setup() {
   const database = fakeDatabase();
   const mails = [];
-  const auth = createAuth(database, { sessionDays: 7, linkSecret: 'segredo-de-teste', trustedProxies: new Set() }, {
+  // O par TCP dos testes (127.0.0.1) e o proxy confiavel: CF-Connecting-IP vale.
+  const auth = createAuth(database, { sessionDays: 7, linkSecret: 'segredo-de-teste', trustedProxies: new Set(['127.0.0.1']) }, {
     mailer: { enabled: true, async sendCode(message) { mails.push(message); } },
     logger: { error() {} },
   });
@@ -244,7 +249,59 @@ test('X-Forwarded-For so vale vindo de proxy confiavel', () => {
   assert.equal(clientAddress(spoof, new Set()), '203.0.113.7');
   const proxied = { headers: { 'x-forwarded-for': '1.2.3.4, 198.51.100.20' }, socket: { remoteAddress: '::ffff:10.0.0.2' } };
   assert.equal(clientAddress(proxied, new Set(['10.0.0.2'])), '198.51.100.20');
-  assert.equal(clientAddress({ headers: { 'cf-connecting-ip': '198.51.100.30' }, socket: { remoteAddress: '10.0.0.2' } }), '198.51.100.30');
+  assert.equal(clientAddress({ headers: { 'cf-connecting-ip': '198.51.100.30' }, socket: { remoteAddress: '10.0.0.2' } }, new Set(['10.0.0.2'])), '198.51.100.30');
+  assert.equal(clientAddress({ headers: { 'cf-connecting-ip': '198.51.100.30' }, socket: { remoteAddress: '203.0.113.9' } }), '203.0.113.9',
+    'CF-Connecting-IP de par nao confiavel e so um cabecalho');
+});
+
+test('IP do cliente vindo do Worker so vale com o segredo do proxy', () => {
+  const options = { trustedProxies: new Set(), proxySecret: 'segredo-do-worker' };
+  const viaWorker = (secret, ip = '198.51.100.40') => ({
+    headers: { 'x-atlas-client-ip': ip, 'x-atlas-proxy-secret': secret, 'cf-connecting-ip': '104.16.0.1' },
+    socket: { remoteAddress: '172.18.0.5' },
+  });
+  assert.equal(clientAddress(viaWorker('segredo-do-worker'), options), '198.51.100.40');
+  assert.equal(clientAddress(viaWorker('errado'), options), '172.18.0.5');
+  assert.equal(clientAddress(viaWorker('segredo-do-worker', 'nao-e-ip'), options), '172.18.0.5');
+  assert.equal(clientAddress(viaWorker('qualquer'), { trustedProxies: new Set(), proxySecret: '' }), '172.18.0.5', 'sem segredo configurado nada e aceito');
+});
+
+test('sem configuracao: avisa e usa o X-Forwarded-For anexado pelo proxy de rede privada', () => {
+  const warnings = [];
+  const options = clientAddressOptions({ trustedProxies: '', proxySecret: '' }, { warn: (message) => warnings.push(message) });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /ATLAS_PROXY_SECRET/);
+  const caddy = (peer) => ({ headers: { 'x-forwarded-for': '1.1.1.1, 198.51.100.50', 'cf-connecting-ip': '9.9.9.9' }, socket: { remoteAddress: peer } });
+  assert.equal(clientAddress(caddy('172.18.0.5'), options), '198.51.100.50');
+  assert.equal(clientAddress(caddy('203.0.113.7'), options), '203.0.113.7', 'par publico nao e proxy');
+  const quiet = [];
+  clientAddressOptions({ trustedProxies: '10.0.0.2', proxySecret: '' }, { warn: (message) => quiet.push(message) });
+  assert.equal(quiet.length, 0);
+});
+
+test('login: so falha conta para o limite da conta; acerto nao trava ninguem', async () => {
+  const { auth } = setup();
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    const res = response();
+    await auth.login(request({ email: 'pessoa@example.test', password: 'senha-antiga' }), res);
+    assert.equal(res.status, 200);
+  }
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    await assert.rejects(auth.login(request({ email: 'pessoa@example.test', password: 'senha-errada' }), response()), { status: 401 });
+  }
+  await assert.rejects(auth.login(request({ email: 'pessoa@example.test', password: 'senha-antiga' }), response()), { status: 429 });
+});
+
+test('recuperacao: limite por e-mail descarta o envio em silencio', async () => {
+  const { auth, mails } = setup();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const res = response();
+    await auth.requestRecovery(request({ email: 'pessoa@example.test' }), res);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { data: {}, error: null });
+  }
+  for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(mails.length, 3);
 });
 
 test('limitador cheio remove entradas antigas em vez de bloquear todos', () => {

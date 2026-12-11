@@ -5,6 +5,23 @@ const SECURITY_HEADERS = Object.freeze({
   'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(self)',
 });
 
+// IP real do navegador para os limites de tentativa da API. Atras do Worker,
+// o backend ve o mesmo endereco para todo mundo; com ATLAS_PROXY_SECRET (segredo
+// do Worker, igual ao do servidor) o Worker repassa o CF-Connecting-IP que ELE
+// recebeu. O que vier do navegador com esses nomes e sempre descartado.
+function backendRequest(target, request, env) {
+  const upstream = new Request(target, request);
+  upstream.headers.delete('X-Atlas-Client-IP');
+  upstream.headers.delete('X-Atlas-Proxy-Secret');
+  const secret = String(env?.ATLAS_PROXY_SECRET || '');
+  const clientIp = request.headers.get('CF-Connecting-IP') || '';
+  if (secret && clientIp) {
+    upstream.headers.set('X-Atlas-Client-IP', clientIp);
+    upstream.headers.set('X-Atlas-Proxy-Secret', secret);
+  }
+  return upstream;
+}
+
 export default {
   async fetch(request, env) {
     try {
@@ -14,7 +31,7 @@ export default {
         : 'https://seu-backend.exemplo.com.br';
       const backendSocket = backend.replace(/^https:/, 'wss:');
       const response = url.pathname.startsWith('/atlas-api/')
-        ? await fetch(new Request(`${backend}${url.pathname}${url.search}`, request))
+        ? await fetch(backendRequest(`${backend}${url.pathname}${url.search}`, request, env))
         : await env.ASSETS.fetch(request);
       const headers = new Headers(response.headers);
       Object.entries(SECURITY_HEADERS).forEach(([name, value]) => headers.set(name, value));
