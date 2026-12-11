@@ -5068,6 +5068,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       document.addEventListener('click', handleClick);
       document.addEventListener('change', handleChange);
       document.addEventListener('input', handleInput);
+      document.addEventListener('input', markOverlayDirty, true);
       document.addEventListener('focusout', handleFocusOut);
       document.addEventListener('submit', handleSubmit);
       document.addEventListener('pointerdown', handlePointerDown);
@@ -10559,6 +10560,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       <button type="button" data-action="viewer-fullscreen" title="Tela cheia"><i data-lucide="maximize-2"></i></button>
     </div>` : '';
     const root = document.getElementById('atlas-v2-overlay-root');
+    rememberOverlayFocus();
     const historyPanel = attachmentHistoryMarkup(data);
     root.innerHTML = `<div class="atlas-v2-overlay atlas-v2-image-overlay" data-action="overlay-backdrop"><section class="atlas-v2-image-viewer ${historyPanel ? 'has-history' : ''}" role="dialog" aria-modal="true" aria-label="Visualizador de anexos"><header><span><strong>${escapeHtml(entry.name || 'Arquivo')}</strong><small>${runtime.imageViewer.index + 1} de ${attachments.length}</small></span>${imageControls}<button type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-image-stage atlas-v2-attachment-stage ${imageLike ? 'is-image' : ''}"><button type="button" data-action="viewer-previous" title="Arquivo anterior" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button><div class="atlas-v2-viewer-media">${attachmentPreviewMarkup(entry, column)}</div><button type="button" data-action="viewer-next" title="Próximo arquivo" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button></div><footer><span>${escapeHtml(attachmentStorageLabel(entry, data.context))}</span>${entry.viewUrl ? `<a class="atlas-v2-button atlas-v2-button-quiet" href="${attr(entry.viewUrl)}" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Abrir original</a>` : ''}${hasPermission('edit', data.context) ? '<button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="viewer-remove"><i data-lucide="trash-2"></i>Remover</button>' : ''}</footer></section>${historyPanel}</div>`;
     applyImageViewerTransform();
@@ -13309,7 +13311,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     openDrawer({
       title: 'Configurar quadro',
       subtitle: boardEntry.name,
-      body: `<form id="atlas-v2-board-settings-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Nome</span><input name="name" maxlength="80" required value="${attr(boardEntry.name)}"></label><label class="atlas-v2-field is-wide"><span>Descrição</span><textarea name="description" maxlength="180">${escapeHtml(boardEntry.description)}</textarea></label>${window.AtlasIconGallery.markup(boardEntry.icon || 'table-2')}<label class="atlas-v2-field"><span>Acesso</span><select name="access">${Object.entries(ACCESS).map(([key, value]) => `<option value="${key}" ${boardEntry.access === key ? 'selected' : ''}>${escapeHtml(value.label)}</option>`).join('')}</select></label><label class="atlas-v2-field"><span>Coluna de prazo/SLA</span><select name="slaDateColumnId"><option value="">Detecção automática</option>${dateOptions}</select></label><label class="atlas-v2-field"><span>Alerta antecipado</span><input name="slaWarningDays" type="number" min="0" max="90" value="${Number(boardEntry.settings?.slaWarningDays ?? 2)}"><small>Dias antes do vencimento.</small></label><label class="atlas-v2-field is-wide"><span>Quem recebe aviso de prazo</span><select name="slaRecipientIds" multiple size="4">${recipientOptions}</select><small>Nenhum selecionado: avisa todos os administradores e supervisores.</small></label></form><h3>Colunas</h3><div class="atlas-v2-settings-list">${boardEntry.columns.map((entry, index) => `<div class="atlas-v2-settings-row"><i data-lucide="${attr(COLUMN_TYPES[entry.type]?.icon || 'type')}"></i><span><strong>${escapeHtml(entry.name)}</strong><small>${escapeHtml(COLUMN_TYPES[entry.type]?.label || entry.type)} · ${Number(entry.width || 160)} px</small></span><div class="atlas-v2-settings-actions"><button class="atlas-v2-icon-button" type="button" data-action="move-column" data-column-id="${attr(entry.id)}" data-direction="-1" title="Mover para esquerda" ${index === 0 ? 'disabled' : ''}><i data-lucide="arrow-left"></i></button><button class="atlas-v2-icon-button" type="button" data-action="move-column" data-column-id="${attr(entry.id)}" data-direction="1" title="Mover para direita" ${index === boardEntry.columns.length - 1 ? 'disabled' : ''}><i data-lucide="arrow-right"></i></button>${entry.type === 'status' ? `<button class="atlas-v2-icon-button" type="button" data-action="edit-status-colors" data-column-id="${attr(entry.id)}" title="Configurar status: cores e quais encerram o item"><i data-lucide="palette"></i></button>` : ''}<button class="atlas-v2-icon-button" type="button" data-action="edit-column" data-column-id="${attr(entry.id)}" title="Editar"><i data-lucide="pencil"></i></button><button class="atlas-v2-icon-button" type="button" data-action="delete-column" data-column-id="${attr(entry.id)}" title="Excluir"><i data-lucide="trash-2"></i></button></div></div>`).join('')}</div>`,
+      body: `<form id="atlas-v2-board-settings-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Nome</span><input name="name" maxlength="80" required value="${attr(boardEntry.name)}"></label><label class="atlas-v2-field is-wide"><span>Descrição</span><textarea name="description" maxlength="180">${escapeHtml(boardEntry.description)}</textarea></label>${window.AtlasIconGallery.markup(boardEntry.icon || 'table-2')}<label class="atlas-v2-field"><span>Acesso</span><select name="access">${Object.entries(ACCESS).map(([key, value]) => `<option value="${key}" ${boardEntry.access === key ? 'selected' : ''}>${escapeHtml(value.label)}</option>`).join('')}</select></label><label class="atlas-v2-field"><span>Coluna de prazo/SLA</span><select name="slaDateColumnId"><option value="">Detecção automática</option>${dateOptions}</select></label><label class="atlas-v2-field"><span>Alerta antecipado</span><input name="slaWarningDays" type="number" min="0" max="90" value="${Number(boardEntry.settings?.slaWarningDays ?? 2)}"><small>Dias antes do vencimento.</small></label><label class="atlas-v2-field is-wide"><span>Quem recebe aviso de prazo</span><select name="slaRecipientIds" multiple size="4">${recipientOptions}</select><small>Nenhum selecionado: avisa todos os administradores e supervisores.</small></label></form><h3>Colunas</h3><div class="atlas-v2-settings-list">${boardEntry.columns.map((entry, index) => `<div class="atlas-v2-settings-row"><i data-lucide="${attr(COLUMN_TYPES[entry.type]?.icon || 'type')}"></i><span><strong>${escapeHtml(entry.name)}</strong><small>${escapeHtml(COLUMN_TYPES[entry.type]?.label || entry.type)} · ${Number(entry.width || 160)} px</small></span><div class="atlas-v2-settings-actions"><button class="atlas-v2-icon-button" type="button" data-action="move-column" data-column-id="${attr(entry.id)}" data-direction="-1" title="Mover para esquerda" ${index === 0 ? 'disabled' : ''}><i data-lucide="arrow-left"></i></button><button class="atlas-v2-icon-button" type="button" data-action="move-column" data-column-id="${attr(entry.id)}" data-direction="1" title="Mover para direita" ${index === boardEntry.columns.length - 1 ? 'disabled' : ''}><i data-lucide="arrow-right"></i></button>${entry.type === 'status' ? `<button class="atlas-v2-icon-button" type="button" data-action="edit-status-colors" data-column-id="${attr(entry.id)}" title="Configurar status: cores e quais encerram o item"><i data-lucide="palette"></i></button>` : ''}<button class="atlas-v2-icon-button" type="button" data-action="edit-column" data-column-id="${attr(entry.id)}" title="Editar"><i data-lucide="pencil"></i></button><button class="atlas-v2-icon-button" type="button" data-action="delete-column" data-column-id="${attr(entry.id)}" title="Excluir ${attr(entry.name)}" aria-label="Excluir ${attr(entry.name)}"><i data-lucide="trash-2"></i></button></div></div>`).join('')}</div>`,
       actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="close-overlay">Fechar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-board-settings-form">Salvar quadro</button>`,
     });
   }
@@ -13348,6 +13350,45 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     columns.forEach((columnEntry, index) => { columnEntry.order = index; });
     saveData('Coluna reorganizada');
     openBoardSettings();
+  }
+
+  // Excluir coluna era um clique so no icone de lixeira. Agora mostra quantos
+  // valores (e arquivos) serao afetados antes de mover para a lixeira.
+  async function openDeleteColumnModal(columnId) {
+    const context = findBoard();
+    if (!context) return;
+    if (!requirePermission('configure', context, 'excluir esta coluna')) return;
+    const target = context.board.columns.find((entry) => entry.id === columnId);
+    if (!target) return;
+    if (runtime.remoteMode && runtime.authClient) {
+      const itemIds = flatBoardItems(context.board).map(({ item }) => item.id);
+      try { await hydrateBoardRemoteData(context.board.id, { itemIds }); }
+      catch (error) { toast(`Não foi possível confirmar todos os valores da coluna: ${error.message || error}`, true); return; }
+    }
+    const isAttachment = ['image', 'file'].includes(target.type);
+    let filled = 0;
+    let files = 0;
+    flatBoardItems(context.board).forEach(({ item: itemEntry }) => {
+      const value = itemEntry.values?.[columnId];
+      if (isAttachment) {
+        const count = normalizeImageEntries(value).length;
+        if (count) { filled += 1; files += count; }
+        return;
+      }
+      if (value === null || value === undefined || value === false) return;
+      if (typeof value === 'string' && !value.trim()) return;
+      if (Array.isArray(value) && !value.length) return;
+      filled += 1;
+    });
+    const summary = filled
+      ? `${filled} ${filled === 1 ? 'elemento tem valor preenchido' : 'elementos têm valor preenchido'} nesta coluna${isAttachment && files ? ` (${files} ${files === 1 ? 'arquivo, que irá' : 'arquivos, que irão'} para a lixeira do Drive)` : ''}.`
+      : 'Nenhum elemento tem valor preenchido nesta coluna.';
+    openModal({
+      title: 'Excluir coluna',
+      subtitle: target.name,
+      body: `<div class="atlas-v2-confirm-card"><i data-lucide="triangle-alert"></i><div><strong>A coluna será movida para a lixeira com os seus valores.</strong><p>${escapeHtml(summary)} Um Admin poderá restaurá-la pela aba Sistema.</p></div></div>`,
+      actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="board-settings">Cancelar</button><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="confirm-delete-column" data-column-id="${attr(columnId)}"><i data-lucide="trash-2"></i>Mover para lixeira</button>`,
+    });
   }
 
   async function deleteColumn(columnId) {
@@ -14676,7 +14717,11 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     dot.hidden = unread === 0;
     dot.dataset.count = String(unread);
     const button = dot.closest('button');
-    if (button) button.title = unread ? `Notificações · ${unread} não lida(s)` : 'Notificações';
+    if (button) {
+      const label = unread ? `Notificações, ${unread} não ${unread === 1 ? 'lida' : 'lidas'}` : 'Notificações';
+      button.title = label;
+      button.setAttribute('aria-label', label);
+    }
   }
 
   async function openNotificationsDrawer() {
@@ -14828,23 +14873,128 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   }
 
 
+  // Guarda o elemento que abriu a camada (so quando nenhuma camada estava
+  // aberta), para devolver o foco a ele ao fechar.
+  function rememberOverlayFocus() {
+    const root = document.getElementById('atlas-v2-overlay-root');
+    if (root && !root.childElementCount) {
+      const active = document.activeElement;
+      runtime.overlayReturnFocus = active && active !== document.body ? active : null;
+    }
+  }
+
+  function focusOverlayDialog(root) {
+    requestAnimationFrame(() => {
+      const dialog = root.querySelector('[role="dialog"]');
+      if (!dialog || dialog.contains(document.activeElement)) return;
+      const preferred = root.querySelector('[autofocus]');
+      if (preferred) preferred.focus();
+      else dialog.focus({ preventScroll: true });
+    });
+  }
+
   function openModal({ title, subtitle, body, actions }) {
     const root = document.getElementById('atlas-v2-overlay-root');
-    root.innerHTML = `<div class="atlas-v2-overlay" data-action="overlay-backdrop"><section class="atlas-v2-modal" role="dialog" aria-modal="true"><header class="atlas-v2-modal-head"><div><h2>${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="atlas-v2-icon-button" type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-modal-body">${body}</div><footer class="atlas-v2-modal-foot">${actions || ''}</footer></section></div>`;
+    rememberOverlayFocus();
+    runtime.overlayDirty = false;
+    root.innerHTML = `<div class="atlas-v2-overlay" data-action="overlay-backdrop"><section class="atlas-v2-modal" role="dialog" aria-modal="true" aria-labelledby="atlas-v2-overlay-title" tabindex="-1"><header class="atlas-v2-modal-head"><div><h2 id="atlas-v2-overlay-title">${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="atlas-v2-icon-button" type="button" data-action="close-overlay" title="Fechar" aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-modal-body">${body}</div><footer class="atlas-v2-modal-foot">${actions || ''}</footer></section></div>`;
     refreshIcons(root);
-    requestAnimationFrame(() => root.querySelector('[autofocus]')?.focus());
+    focusOverlayDialog(root);
   }
 
   function openDrawer({ title, subtitle, body, actions }) {
     const root = document.getElementById('atlas-v2-overlay-root');
-    root.innerHTML = `<div class="atlas-v2-overlay" data-action="overlay-backdrop"><aside class="atlas-v2-drawer" role="dialog" aria-modal="true"><header class="atlas-v2-drawer-head"><div><h2>${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="atlas-v2-icon-button" type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-drawer-body">${body}</div><footer class="atlas-v2-drawer-foot">${actions || ''}</footer></aside></div>`;
+    rememberOverlayFocus();
+    runtime.overlayDirty = false;
+    root.innerHTML = `<div class="atlas-v2-overlay" data-action="overlay-backdrop"><aside class="atlas-v2-drawer" role="dialog" aria-modal="true" aria-labelledby="atlas-v2-overlay-title" tabindex="-1"><header class="atlas-v2-drawer-head"><div><h2 id="atlas-v2-overlay-title">${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="atlas-v2-icon-button" type="button" data-action="close-overlay" title="Fechar" aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-drawer-body">${body}</div><footer class="atlas-v2-drawer-foot">${actions || ''}</footer></aside></div>`;
     refreshIcons(root);
+    focusOverlayDialog(root);
   }
 
   function closeOverlay() {
     const root = document.getElementById('atlas-v2-overlay-root');
+    const hadOverlay = Boolean(root?.childElementCount);
     if (root) root.innerHTML = '';
     runtime.imageViewer = null;
+    runtime.overlayDirty = false;
+    const returnFocus = runtime.overlayReturnFocus;
+    runtime.overlayReturnFocus = null;
+    if (hadOverlay && returnFocus?.isConnected && typeof returnFocus.focus === 'function') {
+      try { returnFocus.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }
+
+  // Marca a camada aberta como "com dados digitados". Campos de busca e de
+  // arquivo nao contam: perder um filtro nao e perda de trabalho.
+  function markOverlayDirty(event) {
+    const field = event.target;
+    if (!field?.closest?.('#atlas-v2-overlay-root [role="dialog"]')) return;
+    if (!field.matches?.('input, textarea, select')) return;
+    if (field.matches('[type="search"], [type="file"]') || field.closest('[data-overlay-ignore-dirty]')) return;
+    runtime.overlayDirty = true;
+  }
+
+  // Esc e clique fora do modal: se ha algo digitado, pede confirmacao em vez
+  // de descartar em silencio. Os botoes Fechar/Cancelar continuam explicitos.
+  function requestDismissOverlay() {
+    const root = document.getElementById('atlas-v2-overlay-root');
+    const dialog = root?.querySelector('[role="dialog"]');
+    const prompt = dialog?.querySelector('.atlas-v2-overlay-discard');
+    if (prompt) {
+      dismissOverlayDiscardPrompt();
+      return;
+    }
+    if (runtime.overlayDirty && dialog && !runtime.importReviewOpen && !runtime.importDiscardOpen && !globalThis.AtlasPublicForms?.hasUnsavedDraft?.()) {
+      const anchor = dialog.querySelector('.atlas-v2-modal-foot, .atlas-v2-drawer-foot') || dialog;
+      const bar = document.createElement('div');
+      bar.className = 'atlas-v2-overlay-discard';
+      bar.setAttribute('role', 'alert');
+      bar.innerHTML = '<span>Descartar o que foi digitado?</span><button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="overlay-discard-keep">Continuar editando</button><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="overlay-discard-confirm">Descartar</button>';
+      anchor.prepend(bar);
+      bar.querySelector('[data-action="overlay-discard-keep"]')?.focus();
+      return;
+    }
+    requestCloseOverlay();
+  }
+
+  function dismissOverlayDiscardPrompt() {
+    const prompt = document.querySelector('#atlas-v2-overlay-root .atlas-v2-overlay-discard');
+    const dialog = prompt?.closest('[role="dialog"]');
+    prompt?.remove();
+    const field = dialog?.querySelector('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])');
+    (field || dialog)?.focus?.();
+  }
+
+  // Mantem o Tab dentro do modal/gaveta aberto (aria-modal).
+  function trapOverlayFocus(event) {
+    const dialog = document.querySelector('#atlas-v2-overlay-root [role="dialog"][aria-modal="true"]');
+    if (!dialog) return false;
+    const focusable = [...dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((entry) => !entry.hidden && entry.offsetParent !== null);
+    if (!focusable.length) {
+      event.preventDefault();
+      dialog.focus();
+      return true;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (!dialog.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return true;
+    }
+    if (event.shiftKey && (active === first || active === dialog)) {
+      event.preventDefault();
+      last.focus();
+      return true;
+    }
+    if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+      return true;
+    }
+    return false;
   }
 
   function toast(message, error = false) {
@@ -14857,10 +15007,18 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     const entry = document.createElement('div');
     entry.className = `atlas-v2-toast ${error ? 'is-error' : ''}`;
     entry.dataset.signature = signature;
-    entry.innerHTML = `<i data-lucide="${error ? 'triangle-alert' : 'circle-check'}"></i><span>${escapeHtml(message)}</span>`;
+    // Erros ficam ate a pessoa fechar (2,6 s nao da tempo de ler uma
+    // explicacao) e sao anunciados de imediato por leitores de tela.
+    if (error) entry.setAttribute('role', 'alert');
+    entry.innerHTML = `<i data-lucide="${error ? 'triangle-alert' : 'circle-check'}"></i><span>${escapeHtml(message)}</span>${error ? '<button class="atlas-v2-toast-close" type="button" data-action="toast-close" title="Fechar aviso" aria-label="Fechar aviso"><i data-lucide="x"></i></button>' : ''}`;
     region.appendChild(entry);
     refreshIcons(entry);
-    setTimeout(() => entry.remove(), 2600);
+    if (!error) setTimeout(() => entry.remove(), 2600);
+    else {
+      // Evita acumular avisos antigos: no maximo 4 erros na tela.
+      const errors = [...region.querySelectorAll('.atlas-v2-toast.is-error')];
+      errors.slice(0, Math.max(0, errors.length - 4)).forEach((old) => old.remove());
+    }
   }
 
   function openSidebar() {
@@ -14985,7 +15143,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       'bulk-move': 'edit', 'bulk-move-board': 'edit', 'item-move-board': 'edit', 'bulk-edit': 'edit', sort: 'edit', 'rename-work': 'edit',
       'delete-item': 'delete', 'bulk-delete': 'delete', 'delete-work': 'delete', 'confirm-delete-work': 'delete', 'confirm-delete-items': 'delete', 'confirm-delete-group': 'delete',
       'add-group': 'configure', 'add-column': 'configure', 'group-menu': 'configure', 'edit-group': 'configure', 'duplicate-group': 'configure', 'delete-group': 'configure',
-      'board-settings': 'configure', 'board-config': 'configure', 'edit-column': 'configure', 'edit-status-colors': 'configure', 'move-column': 'configure', 'delete-column': 'configure', automations: 'configure', 'automation-new': 'configure', 'automation-edit': 'configure', 'automation-toggle': 'configure', 'automation-delete': 'configure', 'automation-confirm-delete': 'configure', 'automation-templates': 'configure', 'automation-use-template': 'configure', 'automation-run': 'configure', 'automation-history': 'configure',
+      'board-settings': 'configure', 'board-config': 'configure', 'edit-column': 'configure', 'edit-status-colors': 'configure', 'move-column': 'configure', 'delete-column': 'configure', 'confirm-delete-column': 'configure', automations: 'configure', 'automation-new': 'configure', 'automation-edit': 'configure', 'automation-toggle': 'configure', 'automation-delete': 'configure', 'automation-confirm-delete': 'configure', 'automation-templates': 'configure', 'automation-use-template': 'configure', 'automation-run': 'configure', 'automation-history': 'configure',
     };
     if (protectedActions[action] && !requirePermission(protectedActions[action], context, 'executar esta ação')) return;
     if (protectedActions[action] && !await confirmServerConnection()) return;
@@ -14996,7 +15154,10 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       'close-sidebar': closeSidebar,
       'toggle-sidebar': toggleSidebar,
       'close-overlay': requestCloseOverlay,
-      'overlay-backdrop': requestCloseOverlay,
+      'overlay-backdrop': requestDismissOverlay,
+      'overlay-discard-keep': dismissOverlayDiscardPrompt,
+      'overlay-discard-confirm': () => { runtime.overlayDirty = false; requestCloseOverlay(); },
+      'toast-close': () => target.closest('.atlas-v2-toast')?.remove(),
       'import-resume': openImportPreview,
       'import-discard': discardImportReview,
       'test-create-storage': testCreateStorageConnection,
@@ -15184,7 +15345,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       'edit-column': () => { const columnId = target.dataset.columnId; closeOverlay(); openColumnModal(columnId); },
       'edit-status-colors': () => { const columnId = target.dataset.columnId; closeOverlay(); openStatusColorsModal(columnId); },
       'move-column': () => moveColumn(target.dataset.columnId, target.dataset.direction),
-      'delete-column': () => deleteColumn(target.dataset.columnId),
+      'delete-column': () => { void openDeleteColumnModal(target.dataset.columnId); },
+      'confirm-delete-column': () => { void deleteColumn(target.dataset.columnId); },
       'share-board': openShareDrawer,
       'global-search': openGlobalSearch,
       'notifications': openNotificationsDrawer,
@@ -15852,6 +16014,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   function handleKeydown(event) {
     if (document.body.classList.contains('atlas-v2-auth-locked')) return;
+    if (event.key === 'Tab' && !event.defaultPrevented && trapOverlayFocus(event)) return;
     // O menu da coluna e a camada mais de cima: Escape fecha ele primeiro, sem
     // mexer no modal que porventura esteja atras.
     if (runtime.columnMenu && event.key === 'Escape') {
@@ -15891,7 +16054,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       openGlobalSearch();
     }
     if (event.key === 'Escape') {
-      requestCloseOverlay();
+      requestDismissOverlay();
       closeSidebar();
     }
   }
