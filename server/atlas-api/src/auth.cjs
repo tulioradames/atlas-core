@@ -274,6 +274,8 @@ function createAuth(database, config, dependencies = {}) {
         const accountResult = await client.query('select * from public.atlas_accounts where id = $1', [code.user_id]);
         const account = accountResult.rows[0];
         if (!account) throw authError('Conta não encontrada.', 404);
+        // O codigo chegou nesse e-mail: a posse do endereco esta comprovada.
+        await client.query('update public.atlas_accounts set email_confirmed_at = coalesce(email_confirmed_at, now()) where id = $1', [account.id]);
         const session = await createSession(client, account, req);
         // Marca a sessao aberta pelo codigo: so ela pode trocar a senha sem
         // informar a senha atual, e apenas por alguns minutos.
@@ -297,7 +299,7 @@ function createAuth(database, config, dependencies = {}) {
       if (pairId && pair.rows[0]?.total >= 2 && newEmail) {
         const duplicate = await client.query('select 1 from public.atlas_accounts where lower(email) = $1 and id <> $2', [newEmail, userId]);
         if (duplicate.rowCount) throw authError('Já existe uma conta com esse e-mail.', 409);
-        await client.query('update public.atlas_accounts set email = $1, updated_at = now() where id = $2', [newEmail, userId]);
+        await client.query('update public.atlas_accounts set email = $1, email_confirmed_at = now(), updated_at = now() where id = $2', [newEmail, userId]);
         await client.query('update public.atlas_profiles set email = $1, updated_at = now() where id = $2', [newEmail, userId]);
       }
       return {};

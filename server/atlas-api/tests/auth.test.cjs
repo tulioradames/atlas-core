@@ -81,6 +81,11 @@ function fakeDatabase() {
       return { rows: [{ total: emails.size }], rowCount: 1 };
     }
     if (text.startsWith('select 1 from public.atlas_accounts')) return { rows: [], rowCount: 0 };
+    if (text.startsWith('update public.atlas_accounts set email_confirmed_at')) {
+      const account = state.accounts.find((row) => row.id === params[0]);
+      account.email_confirmed_at = account.email_confirmed_at || now();
+      return { rows: [], rowCount: 1 };
+    }
     if (text.startsWith('update public.atlas_accounts set email')) {
       state.accounts.find((row) => row.id === params[1]).email = params[0];
       return { rows: [], rowCount: 1 };
@@ -177,6 +182,7 @@ test('codigo correto abre sessao de recuperacao que troca a senha uma unica vez'
   const res = response();
   await auth.verifyOtp(request({ email: 'pessoa@example.test', type: 'recovery', token: code }), res);
   const token = res.body.data.session.access_token;
+  assert.ok(database.state.accounts[0].email_confirmed_at, 'o codigo recebido por e-mail confirma o endereco');
   await auth.updateUser(request({ password: 'nova-senha-1' }, { authorization: `Bearer ${token}` }), response());
   assert.equal(database.state.accounts[0].password_hash, 'hash:nova-senha-1');
   await assert.rejects(auth.updateUser(request({ password: 'nova-senha-2' }, { authorization: `Bearer ${token}` }), response()), { status: 400 });
