@@ -1600,7 +1600,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       if (page.length < pageSize) break;
       const nextCursor = page[page.length - 1]?.[cursorColumn];
       if (nextCursor === undefined || nextCursor === null || String(nextCursor) === String(cursor)) {
-        throw new Error(`A paginacao de ${table} nao conseguiu avancar.`);
+        throw new Error(`A paginação de ${table} não conseguiu avançar.`);
       }
       cursor = nextCursor;
     }
@@ -2732,7 +2732,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       includeExtras ? readRemoteTable('atlas_v2_integrations', { order: ['id'] }) : Promise.resolve([]),
     ]);
     if (!workspaceRows.length) {
-      const error = new Error('Nenhuma area esta visivel para este usuario.');
+      const error = new Error('Nenhum núcleo está visível para este usuário.');
       error.code = 'ATLAS_NO_VISIBLE_WORKSPACE';
       throw error;
     }
@@ -4706,7 +4706,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   function authFeatureList() {
     return [
-      ['clipboard-list', 'Formularios por link', 'Perguntas configuraveis e respostas que viram registros no quadro.'],
+      ['clipboard-list', 'Formulários por link', 'Perguntas configuráveis e respostas que viram registros no quadro.'],
       ['layout-dashboard', 'Painéis configuráveis', 'Indicadores, totais, médias e distribuições criados pela própria equipe.'],
       ['calendar-days', 'Calendário e SLA', 'Prazos organizados por mês, alertas preventivos e registros vencidos.'],
       ['sigma', 'Fórmulas operacionais', 'Colunas calculadas automaticamente a partir dos dados do quadro.'],
@@ -5216,11 +5216,11 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   }
 
   async function currentAuthAccessToken() {
-    if (!runtime.authClient) throw new Error('Sessao do Atlas indisponivel.');
+    if (!runtime.authClient) throw new Error('Sessão do Atlas indisponível.');
     const { data, error } = await runtime.authClient.auth.getSession();
-    if (error) throw new Error(`Nao foi possivel renovar a sessao do Atlas: ${authErrorMessage(error)}`);
+    if (error) throw new Error(`Não foi possível renovar a sessão do Atlas: ${authErrorMessage(error)}`);
     const session = data?.session || null;
-    if (!session?.access_token) throw new Error('Sua sessao expirou. Entre novamente no Atlas.');
+    if (!session?.access_token) throw new Error('Sua sessão expirou. Entre novamente no Atlas.');
     runtime.authSession = session;
     return session.access_token;
   }
@@ -5785,7 +5785,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
           boardEntry.groups.forEach((groupEntry) => {
             options.push({ value: `group:${groupEntry.id}`, label: `Grupo · ${boardEntry.name} / ${groupEntry.name}` });
             const visitItems = (entries, depth) => (entries || []).forEach((itemEntry) => {
-              options.push({ value: `item:${itemEntry.id}`, label: `Obra · ${boardEntry.name} / ${'—'.repeat(depth)}${depth ? ' ' : ''}${itemEntry.name || 'Sem nome'}` });
+              options.push({ value: `item:${itemEntry.id}`, label: `Elemento · ${boardEntry.name} / ${'—'.repeat(depth)}${depth ? ' ' : ''}${itemEntry.name || 'Sem nome'}` });
               visitItems(itemEntry.subitems, depth + 1);
             });
             visitItems(groupEntry.items, 0);
@@ -5800,7 +5800,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   function scopeName(scopeType, scopeId) {
     if (scopeType === 'item') {
       const found = findItemContextById(scopeId);
-      return found ? `${found.board.name} / ${found.found.item.name || 'Sem nome'}` : 'Obra removida';
+      return found ? `${found.board.name} / ${found.found.item.name || 'Sem nome'}` : 'Elemento removido';
     }
     if (scopeType === 'workspace') return runtime.data.workspaces.find((entry) => entry.id === scopeId)?.name || 'Núcleo removido';
     for (const workspace of runtime.data.workspaces) {
@@ -6321,7 +6321,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       img.onload = () => {
         URL.revokeObjectURL(url);
         const menor = Math.min(img.width, img.height);
-        if (!menor) { reject(new Error('imagem sem dimensoes')); return; }
+        if (!menor) { reject(new Error('imagem sem dimensões')); return; }
         const canvas = document.createElement('canvas');
         canvas.width = lado;
         canvas.height = lado;
@@ -6329,11 +6329,11 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
           img, (img.width - menor) / 2, (img.height - menor) / 2, menor, menor, 0, 0, lado, lado,
         );
         canvas.toBlob(
-          (blob) => (blob ? resolve(blob) : reject(new Error('nao consegui gerar a imagem'))),
+          (blob) => (blob ? resolve(blob) : reject(new Error('não consegui gerar a imagem'))),
           'image/jpeg', 0.85,
         );
       };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('arquivo nao e uma imagem valida')); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('o arquivo não é uma imagem válida')); };
       img.src = url;
     });
   }
@@ -6349,15 +6349,15 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       return 'A imagem ficou grande demais para o servidor. Tente uma foto menor.';
     }
     if (texto.includes('mime') || texto.includes('formato') || texto.includes('tipo de arquivo')) {
-      return 'Formato nao aceito. Use JPG, PNG ou WEBP.';
+      return 'Formato não aceito. Use JPG, PNG ou WEBP.';
     }
     if (texto.includes('row-level security') || texto.includes('policy') || texto.includes('42501')) {
-      return 'O servidor recusou a foto: sem permissao para gravar neste lugar.';
+      return 'O servidor recusou a foto: sem permissão para gravar neste lugar.';
     }
     if (texto.includes('failed to fetch') || texto.includes('network')) {
-      return 'Nao consegui falar com o servidor para enviar a foto.';
+      return 'Não consegui falar com o servidor para enviar a foto.';
     }
-    return 'Nao consegui salvar a foto. Detalhe tecnico no console.';
+    return 'Não consegui salvar a foto. Detalhe técnico no console.';
   }
 
   async function enviarFotoPerfil(input) {
@@ -6405,7 +6405,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       toast('Foto atualizada.');
     } catch (error) {
       console.error('Atlas V2: falha ao enviar a foto.', error);
-      toast(error?.message === 'arquivo nao e uma imagem valida'
+      toast(error?.message === 'o arquivo não é uma imagem válida'
         ? 'Esse arquivo n\u00e3o \u00e9 uma imagem v\u00e1lida.'
         : mensagemDeFalhaNaFoto(error), true);
     }
@@ -7715,7 +7715,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       const definition = VIEW_TYPES[view];
       if (!definition) return '';
       return `<button class="atlas-v2-view-tab ${boardEntry.activeView === view ? 'is-active' : ''}" type="button" data-action="change-view" data-view="${attr(view)}"><i data-lucide="${attr(definition.icon)}"></i><span>${escapeHtml(definition.label)}</span></button>`;
-    }).join('') + (hasPermission('configure', findBoard(boardEntry.id)) ? '<button class="atlas-v2-view-tab" type="button" data-action="board-forms" title="Gerenciar formularios"><i data-lucide="clipboard-list"></i><span>Formularios</span></button>' : '') + '<button class="atlas-v2-view-tab" type="button" data-action="add-view" title="Adicionar visualização"><i data-lucide="plus"></i></button>';
+    }).join('') + (hasPermission('configure', findBoard(boardEntry.id)) ? '<button class="atlas-v2-view-tab" type="button" data-action="board-forms" title="Gerenciar formulários"><i data-lucide="clipboard-list"></i><span>Formulários</span></button>' : '') + '<button class="atlas-v2-view-tab" type="button" data-action="add-view" title="Adicionar visualização"><i data-lucide="plus"></i></button>';
   }
 
   function visibleSubitems(boardEntry, itemEntry) {
@@ -10288,7 +10288,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
             redirect: 'follow',
           });
           const cleanupResult = await cleanupResponse.json().catch(() => null);
-          if (!cleanupResponse.ok || !cleanupResult?.success) throw new Error(cleanupResult?.error || 'limpeza nao confirmada');
+          if (!cleanupResponse.ok || !cleanupResult?.success) throw new Error(cleanupResult?.error || 'limpeza não confirmada');
         } catch (cleanupError) {
           runtime.data.errors = Array.isArray(runtime.data.errors) ? runtime.data.errors : [];
           runtime.data.errors.unshift({ id: id('error'), title: 'Arquivo órfão no Drive', detail: `${uploaded.name || uploaded.fileId}: ${cleanupError.message || cleanupError}`, createdAt: new Date().toISOString() });
@@ -11276,12 +11276,12 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       let deletionError = null;
       if (formImageAttachmentIds.length) {
         const result = await runtime.authClient.rpc('atlas_v2_delete_form_images', { p_attachment_ids: formImageAttachmentIds });
-        if (result.error || result.data?.length !== formImageAttachmentIds.length) deletionError = result.error || new Error('o servidor nao confirmou a exclusao das imagens do formulario');
+        if (result.error || result.data?.length !== formImageAttachmentIds.length) deletionError = result.error || new Error('o servidor não confirmou a exclusão das imagens do formulário');
         else deletedCount += result.data.length;
       }
       if (!deletionError && regularAttachmentIds.length) {
         const result = await runtime.authClient.from('atlas_v2_attachments').delete().in('id', regularAttachmentIds).select('id');
-        if (result.error || result.data?.length !== regularAttachmentIds.length) deletionError = result.error || new Error('o servidor nao confirmou todas as exclusoes');
+        if (result.error || result.data?.length !== regularAttachmentIds.length) deletionError = result.error || new Error('o servidor não confirmou todas as exclusões');
         else deletedCount += result.data.length;
       }
       if (deletionError || deletedCount !== attachmentIds.length) {
@@ -12450,7 +12450,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     });
     const deniedCount = evaluatedIds.filter((entry) => !entry.allowed).length;
     itemIds = evaluatedIds.filter((entry) => entry.allowed).map((entry) => entry.itemId);
-    if (deniedCount) toast(`Sem permissão para excluir ${deniedCount} obra(s); a ação foi aplicada apenas ao restante.`, true);
+    if (deniedCount) toast(`Sem permissão para excluir ${deniedCount} elemento(s); a ação foi aplicada apenas ao restante.`, true);
     if (!itemIds.length) return;
     const parentIds = new Set(itemIds.filter((itemId) => { const found = findItem(context.board, itemId); return found && !found.parent; }));
     // O retrato salvo na lixeira e montado a partir do que ja esta na memoria
@@ -12541,7 +12541,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     const context = findBoard();
     const found = context && findItem(context.board, itemId);
     if (!found) return;
-    if (!requirePermission('create', { ...context, groupId: found.group.id, itemId }, 'duplicar esta obra')) return;
+    if (!requirePermission('create', { ...context, groupId: found.group.id, itemId }, 'duplicar este elemento')) return;
     const copyStats = { stripped: 0 };
     const copy = duplicateItemTree(found.item, found.parent?.id || null, true, { attachmentColumnIds: boardAttachmentColumnIds(context.board), stats: copyStats });
     if (found.parent) copy.subitems = [];
@@ -14221,9 +14221,9 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   function openPublicForms() {
     const context = findBoard();
-    if (!context || !requirePermission('configure', context, 'construir formularios')) return;
+    if (!context || !requirePermission('configure', context, 'construir formulários')) return;
     if (!runtime.authClient || !runtime.remoteMode) {
-      toast('Conecte este quadro ao servidor para publicar formularios.', true);
+      toast('Conecte este quadro ao servidor para publicar formulários.', true);
       return;
     }
     void window.AtlasPublicForms.open({
