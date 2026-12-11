@@ -1546,9 +1546,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     });
   }
 
-  function collapseAllBoardItems(boardEntry) {
-    (boardEntry?.groups || []).forEach((groupEntry) => collapseItemTree(groupEntry.items));
-  }
 
   function isTransientRemoteReadError(error) {
     const detail = `${error?.code || ''} ${error?.message || error || ''} ${error?.details || ''}`;
@@ -2155,40 +2152,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }, '') || new Date(Date.now() - 5000).toISOString();
   }
 
-  async function pollRecentAttachments() {
-    clearTimeout(runtime.realtimeAttachmentPollTimer);
-    clearTimeout(runtime.realtimeChangePollTimer);
-    runtime.realtimeAttachmentPollTimer = null;
-    if (!runtime.authClient || !runtime.authSession?.user || !runtime.remoteMode) return;
-    initializeAttachmentCursor();
-    try {
-      let page = [];
-      do {
-        const cursor = runtime.realtimeAttachmentCursor;
-        const cursorId = String(runtime.realtimeAttachmentCursorId || '00000000-0000-0000-0000-000000000000');
-        const { data, error } = await runtime.authClient
-          .from('atlas_v2_attachments')
-          .select('*')
-          .or(`updated_at.gt.${cursor},and(updated_at.eq.${cursor},id.gt.${cursorId})`)
-          .order('updated_at', { ascending: true })
-          .order('id', { ascending: true })
-          .limit(500);
-        if (error) throw error;
-        page = data || [];
-        for (const row of page) {
-          runtime.realtimeAttachmentCursor = String(row.updated_at || row.created_at || runtime.realtimeAttachmentCursor);
-          runtime.realtimeAttachmentCursorId = String(row.id || runtime.realtimeAttachmentCursorId || '');
-          if (!runtime.realtimeLocalIds.has(row.id)) {
-            await applyRealtimeAttachmentPayload({ table: 'atlas_v2_attachments', eventType: 'INSERT', new: row, old: {} });
-          }
-        }
-      } while (page.length === 500);
-    } catch (error) {
-      console.warn('Atlas V2: verificação complementar de anexos falhou.', error);
-    } finally {
-      runtime.realtimeAttachmentPollTimer = setTimeout(pollRecentAttachments, document.hidden ? 5000 : 1800);
-    }
-  }
 
   function globalRealtimePollDelay() {
     if (document.hidden) return 15000;
@@ -2581,18 +2544,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }, 180);
   }
 
-  function scheduleRealtimeReconnect(reason = 'Canal desconectado.') {
-    clearTimeout(runtime.realtimeReconnectTimer);
-    const channel = runtime.realtimeChannel;
-    runtime.realtimeChannel = null;
-    if (channel && runtime.authClient) {
-      try { runtime.authClient.removeChannel(channel); } catch (_) {}
-    }
-    runtime.realtimeReconnectAttempts += 1;
-    const delay = Math.min(5000, 250 * (2 ** Math.min(runtime.realtimeReconnectAttempts, 4)));
-    setRealtimeStatus('waiting', `${reason} Reconectando...`);
-    runtime.realtimeReconnectTimer = setTimeout(startRealtime, delay);
-  }
 
   async function fetchAndApplyLiveHint(hint = {}) {
     const table = String(hint.table || '').trim();
@@ -2678,17 +2629,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }
   }
 
-  function handleLiveBroadcast(message = {}) {
-    const hint = message?.payload || message || {};
-    if (!hint?.table) return;
-    runtime.realtimeLastEventAt = Date.now();
-    const key = `${hint.table}:${hint.recordId || hint.itemId || ''}:${hint.columnId || ''}:${hint.eventType || ''}`;
-    const index = runtime.realtimeBroadcastQueue.findIndex((entry) =>
-      `${entry.table}:${entry.recordId || entry.itemId || ''}:${entry.columnId || ''}:${entry.eventType || ''}` === key);
-    if (index >= 0) runtime.realtimeBroadcastQueue[index] = hint;
-    else runtime.realtimeBroadcastQueue.push(hint);
-    void flushLiveBroadcastQueue();
-  }
 
   function startRealtime() {
     if (!runtime.authClient || !runtime.authSession?.user || runtime.realtimePollingActive) return;
@@ -5341,13 +5281,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }
   }
 
-  function authRedirectUrl() {
-    if (!['http:', 'https:'].includes(window.location.protocol)) return undefined;
-    const url = new URL(window.location.href);
-    url.search = '?recovery=1';
-    url.hash = '';
-    return url.toString();
-  }
 
   async function submitAuthLogin(form) {
     renderAuth('loading');
@@ -10523,9 +10456,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }
   }
 
-  async function addImagesToCell(target, context, found, columnEntry) {
-    return addAttachmentsToCell(target, context, found, columnEntry);
-  }
 
   function viewerAttachment() {
     const state = runtime.imageViewer;
