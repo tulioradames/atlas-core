@@ -11,7 +11,10 @@
 // string nas querystrings do index.html. tests/static-audit.cjs falha se as duas
 // deixarem de bater.
 const ATLAS_BUILD = new URL(self.location.href).searchParams.get('v') || 'dev';
-const ATLAS_CACHE = `atlas-v2-shell-${ATLAS_BUILD}`;
+// O sufixo de revisao do cache muda quando a ESTRATEGIA de cache muda (nao a
+// versao do Atlas): forca o descarte de entradas gravadas pela regra antiga.
+const ATLAS_CACHE_REVISION = 'r2';
+const ATLAS_CACHE = `atlas-v2-shell-${ATLAS_BUILD}-${ATLAS_CACHE_REVISION}`;
 
 // Arquivos versionados: acompanham a querystring, igual ao index.html.
 const ATLAS_VERSIONED = [
@@ -115,8 +118,14 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // Respostas da API nunca passam pelo cache do Service Worker.
+  if (url.pathname.includes('/atlas-api/')) return;
 
   const isNavigation = request.mode === 'navigate';
+  // So a casca do app (raiz ou index.html) pode ser gravada como ./index.html.
+  // Antes qualquer navegacao (manual.html, formularios publicos, v2.html)
+  // sobrescrevia a copia offline do index.html com outra pagina.
+  const isAppShell = /\/(?:index\.html)?$/.test(url.pathname);
   const isStatic = /\.(?:css|js|png|svg|ico|webmanifest)$/.test(url.pathname);
 
   if (isNavigation) {
@@ -126,13 +135,13 @@ self.addEventListener('fetch', (event) => {
       // http-equiv de Cache-Control no HTML nao tem efeito nesta decisao.
       fetch(request, { cache: 'no-store' })
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && isAppShell) {
             const copy = response.clone();
             caches.open(ATLAS_CACHE).then((cache) => cache.put('./index.html', copy));
           }
           return response;
         })
-        .catch(() => caches.match('./index.html').then((cached) => cached || new Response('Atlas indisponivel offline.', {
+        .catch(() => (isAppShell ? caches.match('./index.html') : caches.match(request)).then((cached) => cached || new Response('Atlas indisponivel offline.', {
           status: 503,
           statusText: 'Offline',
           headers: { 'Content-Type': 'text/plain; charset=utf-8' },

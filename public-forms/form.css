@@ -73,3 +73,5 @@ button:disabled { opacity: .65; cursor: wait; }
 @keyframes form-spin { to { transform: rotate(360deg); } }
 @media (max-width: 480px) { .form-page { padding: 24px 16px 40px; } h1 { font-size: 24px; } .form-period, .form-action-grid { grid-template-columns: 1fr; } .form-target-depth-1 { margin-left: 10px; } .form-target-depth-2, .form-target-depth-3, .form-target-depth-4, .form-target-depth-5 { margin-left: 20px; } .form-board-line { grid-template-columns: 1fr; } .form-board-add { border-left: 0; border-top: 1px solid var(--form-line); padding-left: 38px; } .form-board-child { padding-left: 28px; } .form-board-depth-2, .form-board-depth-3, .form-board-depth-4, .form-board-depth-5 { padding-left: 40px; } }
 @media (prefers-reduced-motion: reduce) { .form-loading span { animation: none; } }
+.form-period-question { border: 0; padding: 0; }
+.form-period-question > legend { margin-bottom: 8px; padding: 0; font-size: 15px; font-weight: 600; }

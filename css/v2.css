@@ -9500,3 +9500,88 @@ body.atlas-v2-right-dragging * {
 @media (prefers-reduced-motion: reduce) {
   .atlas-server-spinner { animation: none; }
 }
+
+/* Confirmacao inline de remocao de anexo no visualizador. */
+.atlas-v2-viewer-remove-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.atlas-v2-viewer-remove-confirm small {
+  flex: 1 1 220px;
+  color: #f3b4b4;
+  font-size: 12px;
+}
+
+.atlas-v2-image-viewer > footer .atlas-v2-viewer-remove-confirm .atlas-v2-button-danger {
+  width: auto;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+/* Avisos de erro persistem ate serem fechados. */
+.atlas-v2-toast.is-error {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  pointer-events: auto;
+}
+
+.atlas-v2-toast-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--v2-text-soft, inherit);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.atlas-v2-toast-close:hover,
+.atlas-v2-toast-close:focus-visible {
+  background: var(--v2-surface-alt);
+}
+
+.atlas-v2-toast .atlas-v2-toast-close i {
+  width: 16px;
+  height: 16px;
+  color: inherit;
+}
+
+/* Confirmacao de descarte ao fechar um modal com dados digitados. */
+.atlas-v2-overlay-discard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--v2-red);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--v2-red) 10%, transparent);
+}
+
+.atlas-v2-overlay-discard span {
+  flex: 1 1 180px;
+  font-weight: 600;
+}
+
+.atlas-v2-modal-foot:has(.atlas-v2-overlay-discard),
+.atlas-v2-drawer-foot:has(.atlas-v2-overlay-discard) {
+  flex-wrap: wrap;
+}
+
+/* Alvos de toque: botoes de icone com pelo menos 44px em telas de toque. */
+@media (pointer: coarse) {
+  .atlas-v2-icon-button,
+  .atlas-v2-toast-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

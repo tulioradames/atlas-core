@@ -862,14 +862,20 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     return serialized;
   }
 
-  function preserveUnsyncedRecovery() {
+  // pending guarda o diff que nao chegou ao servidor (changes/removals e a
+  // linha de base das chaves afetadas). Na proxima abertura,
+  // replayUnsyncedRecovery reenvia esse diff com a mesma verificacao de
+  // conflito do envio normal, em vez de tratar o cache como ja sincronizado.
+  function preserveUnsyncedRecovery(pending = null) {
     try {
       const snapshot = localBackupSnapshot(runtime.data, false);
-      localStorage.setItem(`${STORAGE_KEY}-recuperacao`, JSON.stringify({
+      const record = {
         savedAt: new Date().toISOString(),
         userId: runtime.authSession?.user?.id || null,
         data: snapshot,
-      }));
+      };
+      if (pending) record.pending = pending;
+      localStorage.setItem(`${STORAGE_KEY}-recuperacao`, JSON.stringify(record));
       return true;
     } catch (error) {
       console.warn('Atlas: copia de recuperacao local indisponivel.');
@@ -1594,7 +1600,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       if (page.length < pageSize) break;
       const nextCursor = page[page.length - 1]?.[cursorColumn];
       if (nextCursor === undefined || nextCursor === null || String(nextCursor) === String(cursor)) {
-        throw new Error(`A paginacao de ${table} nao conseguiu avancar.`);
+        throw new Error(`A paginação de ${table} não conseguiu avançar.`);
       }
       cursor = nextCursor;
     }
@@ -2115,6 +2121,16 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       }
       patched = true;
     });
+    if (patched && context.board.columns.some((entry) => entry.type === 'formula')) {
+      // O patch leve trocava so a celula alterada: formulas do proprio item
+      // (e as de agregacao do elemento pai) continuavam com o valor antigo.
+      try {
+        updateFormulaCellsLive(context.found.item.id);
+        if (context.found.parent?.id) updateFormulaCellsLive(context.found.parent.id);
+      } catch (error) {
+        console.warn('Atlas V2: falha ao recalcular fórmulas em tempo real.', error);
+      }
+    }
     if (patched) scheduleBootstrapCacheWrite(runtime.data);
     return patched;
   }
@@ -2716,7 +2732,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       includeExtras ? readRemoteTable('atlas_v2_integrations', { order: ['id'] }) : Promise.resolve([]),
     ]);
     if (!workspaceRows.length) {
-      const error = new Error('Nenhuma area esta visivel para este usuario.');
+      const error = new Error('Nenhum núcleo está visível para este usuário.');
       error.code = 'ATLAS_NO_VISIBLE_WORKSPACE';
       throw error;
     }
@@ -3355,9 +3371,12 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     const hadPendingSync = Boolean(runtime.remoteSyncTimer);
     clearTimeout(runtime.remoteSyncTimer);
     runtime.remoteSyncTimer = null;
+    // RPC em voo conta como trabalho nao salvo (aviso de beforeunload).
+    runtime.itemValueRpcInFlight = (runtime.itemValueRpcInFlight || 0) + 1;
     try {
       return await runCommitRemoteItemValueChange(context, found, columnEntry, previousValue, nextValue);
     } finally {
+      runtime.itemValueRpcInFlight = Math.max(0, (runtime.itemValueRpcInFlight || 1) - 1);
       if (hadPendingSync || runtime.remoteSyncQueued) {
         runtime.remoteSyncQueued = false;
         scheduleRemoteSync();
@@ -3643,6 +3662,118 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     return regra(`O servidor recusou o lote e nenhuma alteração foi aplicada. Detalhe técnico: ${cru}`);
   }
 
+  const REMOTE_SYNC_RETRY_LIMIT = 8;
+
+  function scheduleRemoteSyncRetry() {
+    clearTimeout(runtime.remoteSyncRetryTimer);
+    runtime.remoteSyncRetryTimer = null;
+    const failures = Math.max(1, Number(runtime.remoteSyncFailures) || 1);
+    // Sem limite, um erro permanente (ex.: permissao) repetiria para sempre.
+    // A fila continua marcada: o evento 'online' e a proxima edicao tentam de novo.
+    if (failures > REMOTE_SYNC_RETRY_LIMIT) return;
+    const delay = Math.min(60000, 2000 * (2 ** (failures - 1)));
+    runtime.remoteSyncRetryTimer = setTimeout(() => {
+      runtime.remoteSyncRetryTimer = null;
+      if (navigator.onLine === false || !runtime.remoteSyncQueued) return;
+      runtime.remoteSyncQueued = false;
+      scheduleRemoteSync();
+    }, delay);
+  }
+
+  function markRemoteSyncRecovered() {
+    const hadFailure = runtime.remoteSyncFailedPending;
+    runtime.remoteSyncFailedPending = false;
+    runtime.remoteSyncFailures = 0;
+    clearTimeout(runtime.remoteSyncRetryTimer);
+    runtime.remoteSyncRetryTimer = null;
+    if (hadFailure) clearUnsyncedRecoveryPending();
+  }
+
+  function pendingRecoveryDiff(changes, removals, previous) {
+    const baseline = {};
+    Object.keys(changes || {}).forEach((table) => {
+      const keys = new Set([
+        ...(changes[table] || []).map((row) => remoteKey(table, row)),
+        ...(removals[table] || []),
+      ]);
+      if (!keys.size) return;
+      baseline[table] = (previous?.[table] || []).filter((row) => keys.has(remoteKey(table, row)));
+    });
+    return { changes, removals, previous: baseline };
+  }
+
+  function readUnsyncedRecovery() {
+    try { return JSON.parse(localStorage.getItem(`${STORAGE_KEY}-recuperacao`) || 'null'); } catch (_) { return null; }
+  }
+
+  function clearUnsyncedRecoveryPending() {
+    const record = readUnsyncedRecovery();
+    if (!record?.pending) return;
+    try { localStorage.removeItem(`${STORAGE_KEY}-recuperacao`); } catch (_) {}
+  }
+
+  // Reenvia, na abertura seguinte, as alteracoes que falharam antes de a aba
+  // ser fechada. O cache de inicializacao vira dado E linha de base, entao
+  // sem isto essas alteracoes eram tratadas como sincronizadas e depois
+  // sobrescritas pela leitura do servidor.
+  async function replayUnsyncedRecovery() {
+    if (runtime.recoveryReplayAttempted || !runtime.authClient || !runtime.remoteMode || !runtime.remoteReady) return;
+    const record = readUnsyncedRecovery();
+    const pending = record?.pending;
+    if (!pending || typeof pending !== 'object') return;
+    if (!record.userId || record.userId !== runtime.authSession?.user?.id) return;
+    if (runtime.remoteSyncing) return;
+    runtime.recoveryReplayAttempted = true;
+    const changes = pending.changes || {};
+    const removals = pending.removals || {};
+    const previous = pending.previous || {};
+    const tables = [...new Set([...Object.keys(changes), ...Object.keys(removals)])]
+      .filter((table) => (changes[table] || []).length || (removals[table] || []).length);
+    const totalUnits = tables.reduce((sum, table) => sum + (changes[table] || []).length + (removals[table] || []).length, 0);
+    if (!totalUnits) { clearUnsyncedRecoveryPending(); return; }
+    const savedAt = record.savedAt ? formatDateTime(record.savedAt) : 'uma sessão anterior';
+    runtime.remoteSyncing = true;
+    try {
+      const conflicts = await Promise.all(tables.map((table) => verifyRemoteSyncConflicts(table, changes[table] || [], removals[table] || [], previous[table] || [])));
+      if (conflicts.some((entries) => entries.length)) {
+        clearUnsyncedRecoveryPending();
+        runtime.data.errors = Array.isArray(runtime.data.errors) ? runtime.data.errors : [];
+        runtime.data.errors.unshift({
+          id: id('error'),
+          title: 'Alterações pendentes não foram reaplicadas',
+          detail: `${totalUnits} alteração(ões) de ${savedAt} não chegaram ao servidor e os mesmos dados foram alterados depois. Confira o quadro e refaça o que faltar.`,
+          createdAt: new Date().toISOString(),
+        });
+        toast(`Há ${totalUnits} alteração(ões) de ${savedAt} que não chegaram ao servidor, mas os dados mudaram desde então. Elas não foram reaplicadas: confira o quadro e refaça o que faltar.`, true);
+        return;
+      }
+      const { data: batchResult, error: batchError } = await runtime.authClient.rpc('atlas_v2_apply_sync_batch', {
+        p_changes: changes,
+        p_removals: removals,
+      });
+      if (batchError) throw batchError;
+      if (!batchResult?.success || Number(batchResult.applied) !== totalUnits) {
+        throw new Error('O servidor não confirmou o lote completo. Nenhuma alteração foi aplicada.');
+      }
+      clearUnsyncedRecoveryPending();
+      runtime.remoteRefreshQueued = true;
+      toast(`${totalUnits} alteração(ões) pendente(s) de ${savedAt} foram enviadas ao servidor.`);
+    } catch (error) {
+      console.error('Atlas V2: falha ao reenviar alterações pendentes.', error);
+      // Mantem o registro: a proxima abertura tenta de novo.
+      toast(`As alterações pendentes de ${savedAt} ainda não foram enviadas: ${mensagemDeFalhaNaSincronizacao(error)}`, true);
+    } finally {
+      runtime.remoteSyncing = false;
+      if (runtime.remoteSyncQueued) {
+        runtime.remoteSyncQueued = false;
+        scheduleRemoteSync();
+      } else if (runtime.remoteRefreshQueued && runtime.remoteReady) {
+        runtime.remoteRefreshQueued = false;
+        setTimeout(() => refreshRemoteApplication(runtime.authProfile, runtime.authSession?.user, { full: false, silent: true }), 150);
+      }
+    }
+  }
+
   async function syncRemoteData() {
     if (!runtime.remoteMode || !runtime.authClient || !runtime.data) return false;
     if (runtime.bootstrapRefreshing || !runtime.remoteReady) {
@@ -3684,9 +3815,13 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         removals[table] = [];
       });
     }
-    if (!Object.values(changes).some((entries) => entries.length) && !Object.values(removals).some((entries) => entries.length)) return true;
+    if (!Object.values(changes).some((entries) => entries.length) && !Object.values(removals).some((entries) => entries.length)) {
+      markRemoteSyncRecovered();
+      return true;
+    }
 
     runtime.remoteSyncing = true;
+    let syncFailed = false;
     const indicator = document.getElementById('atlas-v2-save-state');
     if (indicator) indicator.innerHTML = '<i data-lucide="loader-circle"></i>Validando alterações';
     const totalUnits = Math.max(1, Object.values(changes).flat().length + Object.values(removals).flat().length);
@@ -3738,16 +3873,26 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       if (indicator) indicator.innerHTML = `<i data-lucide="circle-check-big"></i>${automationApplied ? 'Automação aplicada' : 'Alterações sincronizadas'}`;
       setOperationProgress('Sincronização concluída', 100, `${totalUnits} alteração(ões) enviada(s)`);
       clearOperationProgress();
+      markRemoteSyncRecovered();
       return true;
     } catch (error) {
       console.error('Atlas V2: falha ao sincronizar dados operacionais.', error);
-      const recoverySaved = preserveUnsyncedRecovery();
+      syncFailed = true;
+      // A mensagem promete nova tentativa automatica: a fila precisa ficar
+      // marcada (aviso de beforeunload, evento 'online' e o reenvio com
+      // espera crescente dependem disso) e uma recarga do servidor nao pode
+      // sobrescrever runtime.data enquanto o diff nao for enviado.
+      runtime.remoteSyncQueued = true;
+      runtime.remoteSyncFailedPending = true;
+      runtime.remoteSyncFailures = (runtime.remoteSyncFailures || 0) + 1;
+      const recoverySaved = preserveUnsyncedRecovery(pendingRecoveryDiff(changes, removals, previous));
       if (!recoverySaved) toast('Não foi possível guardar a recuperação local. Mantenha esta página aberta para preservar as alterações pendentes.', true);
       if (indicator) indicator.innerHTML = '<i data-lucide="cloud-alert"></i>Falha ao sincronizar';
       const explicacao = mensagemDeFalhaNaSincronizacao(error);
       setOperationProgress('Falha na sincronização', 100, explicacao);
       clearOperationProgress(2500);
-      toast(explicacao, true);
+      // Repetir o mesmo aviso a cada nova tentativa so empilharia toasts.
+      if (runtime.remoteSyncFailures === 1) toast(explicacao, true);
       return false;
     } finally {
       runtime.remoteSyncing = false;
@@ -3756,6 +3901,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         runtime.remoteSyncQueued = false;
         runtime.remoteRefreshQueued = false;
         setTimeout(() => refreshRemoteApplication(runtime.authProfile, runtime.authSession?.user, { full: false, silent: true }), 150);
+      } else if (syncFailed) {
+        scheduleRemoteSyncRetry();
       } else if (runtime.remoteSyncQueued) {
         runtime.remoteSyncQueued = false;
         scheduleRemoteSync();
@@ -4559,7 +4706,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   function authFeatureList() {
     return [
-      ['clipboard-list', 'Formularios por link', 'Perguntas configuraveis e respostas que viram registros no quadro.'],
+      ['clipboard-list', 'Formulários por link', 'Perguntas configuráveis e respostas que viram registros no quadro.'],
       ['layout-dashboard', 'Painéis configuráveis', 'Indicadores, totais, médias e distribuições criados pela própria equipe.'],
       ['calendar-days', 'Calendário e SLA', 'Prazos organizados por mês, alertas preventivos e registros vencidos.'],
       ['sigma', 'Fórmulas operacionais', 'Colunas calculadas automaticamente a partir dos dados do quadro.'],
@@ -4826,6 +4973,13 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       runtime.remoteRefreshQueued = true;
       return;
     }
+    // Um envio falhou e o diff local ainda nao chegou ao servidor: recarregar
+    // agora trocaria runtime.data e a linha de base pela versao do servidor e
+    // apagaria essas alteracoes. A recarga fica na fila ate o reenvio dar certo.
+    if (runtime.remoteSyncFailedPending && runtime.remoteReady) {
+      runtime.remoteRefreshQueued = true;
+      return;
+    }
     runtime.bootstrapRefreshing = true;
     document.body.classList.add('atlas-v2-bootstrap-refreshing');
     const localBeforeRefresh = runtime.data;
@@ -4855,6 +5009,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       // ela esta digitando (ver comentario junto de isEditingBoardField).
       renderSoon();
       if (options.full !== true && !runtime.deferredHydrated) hydrateDeferredRemoteData();
+      void replayUnsyncedRecovery();
     } catch (error) {
       runtime.remoteMode = Boolean(runtime.data?.workspaces?.length && runtime.remoteRows);
       runtime.remoteReady = false;
@@ -4913,6 +5068,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       document.addEventListener('click', handleClick);
       document.addEventListener('change', handleChange);
       document.addEventListener('input', handleInput);
+      document.addEventListener('input', markOverlayDirty, true);
       document.addEventListener('focusout', handleFocusOut);
       document.addEventListener('submit', handleSubmit);
       document.addEventListener('pointerdown', handlePointerDown);
@@ -4936,7 +5092,14 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         if (runtime.authSession?.user) {
           startRealtime();
           void pollGlobalRealtimeChanges();
-          if (runtime.remoteSyncQueued) scheduleRemoteSync();
+          if (runtime.remoteSyncQueued) {
+            // Voltou a conexao: tentar ja, com o contador de espera zerado.
+            runtime.remoteSyncFailures = Math.min(Number(runtime.remoteSyncFailures) || 0, 1);
+            clearTimeout(runtime.remoteSyncRetryTimer);
+            runtime.remoteSyncRetryTimer = null;
+            runtime.remoteSyncQueued = false;
+            scheduleRemoteSync();
+          }
         }
       });
       window.addEventListener('offline', () => {
@@ -5016,6 +5179,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       }
     }
     if (profile && runtime.remoteMode) hydrateDeferredRemoteData();
+    if (profile && runtime.remoteMode && runtime.remoteReady) void replayUnsyncedRecovery();
     if (profile) syncAuthUsersFromDatabase({ renderAfter: false });
     if (profile) { startAutomationMonitor(); refreshNotifications(); startRealtime(); }
   }
@@ -5052,11 +5216,11 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   }
 
   async function currentAuthAccessToken() {
-    if (!runtime.authClient) throw new Error('Sessao do Atlas indisponivel.');
+    if (!runtime.authClient) throw new Error('Sessão do Atlas indisponível.');
     const { data, error } = await runtime.authClient.auth.getSession();
-    if (error) throw new Error(`Nao foi possivel renovar a sessao do Atlas: ${authErrorMessage(error)}`);
+    if (error) throw new Error(`Não foi possível renovar a sessão do Atlas: ${authErrorMessage(error)}`);
     const session = data?.session || null;
-    if (!session?.access_token) throw new Error('Sua sessao expirou. Entre novamente no Atlas.');
+    if (!session?.access_token) throw new Error('Sua sessão expirou. Entre novamente no Atlas.');
     runtime.authSession = session;
     return session.access_token;
   }
@@ -5621,7 +5785,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
           boardEntry.groups.forEach((groupEntry) => {
             options.push({ value: `group:${groupEntry.id}`, label: `Grupo · ${boardEntry.name} / ${groupEntry.name}` });
             const visitItems = (entries, depth) => (entries || []).forEach((itemEntry) => {
-              options.push({ value: `item:${itemEntry.id}`, label: `Obra · ${boardEntry.name} / ${'—'.repeat(depth)}${depth ? ' ' : ''}${itemEntry.name || 'Sem nome'}` });
+              options.push({ value: `item:${itemEntry.id}`, label: `Elemento · ${boardEntry.name} / ${'—'.repeat(depth)}${depth ? ' ' : ''}${itemEntry.name || 'Sem nome'}` });
               visitItems(itemEntry.subitems, depth + 1);
             });
             visitItems(groupEntry.items, 0);
@@ -5636,7 +5800,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   function scopeName(scopeType, scopeId) {
     if (scopeType === 'item') {
       const found = findItemContextById(scopeId);
-      return found ? `${found.board.name} / ${found.found.item.name || 'Sem nome'}` : 'Obra removida';
+      return found ? `${found.board.name} / ${found.found.item.name || 'Sem nome'}` : 'Elemento removido';
     }
     if (scopeType === 'workspace') return runtime.data.workspaces.find((entry) => entry.id === scopeId)?.name || 'Núcleo removido';
     for (const workspace of runtime.data.workspaces) {
@@ -6157,7 +6321,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       img.onload = () => {
         URL.revokeObjectURL(url);
         const menor = Math.min(img.width, img.height);
-        if (!menor) { reject(new Error('imagem sem dimensoes')); return; }
+        if (!menor) { reject(new Error('imagem sem dimensões')); return; }
         const canvas = document.createElement('canvas');
         canvas.width = lado;
         canvas.height = lado;
@@ -6165,11 +6329,11 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
           img, (img.width - menor) / 2, (img.height - menor) / 2, menor, menor, 0, 0, lado, lado,
         );
         canvas.toBlob(
-          (blob) => (blob ? resolve(blob) : reject(new Error('nao consegui gerar a imagem'))),
+          (blob) => (blob ? resolve(blob) : reject(new Error('não consegui gerar a imagem'))),
           'image/jpeg', 0.85,
         );
       };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('arquivo nao e uma imagem valida')); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('o arquivo não é uma imagem válida')); };
       img.src = url;
     });
   }
@@ -6185,15 +6349,15 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       return 'A imagem ficou grande demais para o servidor. Tente uma foto menor.';
     }
     if (texto.includes('mime') || texto.includes('formato') || texto.includes('tipo de arquivo')) {
-      return 'Formato nao aceito. Use JPG, PNG ou WEBP.';
+      return 'Formato não aceito. Use JPG, PNG ou WEBP.';
     }
     if (texto.includes('row-level security') || texto.includes('policy') || texto.includes('42501')) {
-      return 'O servidor recusou a foto: sem permissao para gravar neste lugar.';
+      return 'O servidor recusou a foto: sem permissão para gravar neste lugar.';
     }
     if (texto.includes('failed to fetch') || texto.includes('network')) {
-      return 'Nao consegui falar com o servidor para enviar a foto.';
+      return 'Não consegui falar com o servidor para enviar a foto.';
     }
-    return 'Nao consegui salvar a foto. Detalhe tecnico no console.';
+    return 'Não consegui salvar a foto. Detalhe técnico no console.';
   }
 
   async function enviarFotoPerfil(input) {
@@ -6241,7 +6405,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       toast('Foto atualizada.');
     } catch (error) {
       console.error('Atlas V2: falha ao enviar a foto.', error);
-      toast(error?.message === 'arquivo nao e uma imagem valida'
+      toast(error?.message === 'o arquivo não é uma imagem válida'
         ? 'Esse arquivo n\u00e3o \u00e9 uma imagem v\u00e1lida.'
         : mensagemDeFalhaNaFoto(error), true);
     }
@@ -6842,7 +7006,50 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     render();
   }
 
-  function collectTrashAttachmentRows(entry) {
+  function rawAttachmentIsDurable(raw) {
+    return Boolean(raw && typeof raw === 'object'
+      && (raw.attachmentId || raw.attachment_id || raw._attachmentSource || raw.attachmentBacked || raw.fileId || raw.file_id));
+  }
+
+  // Mapa fileId -> conjunto de "itemId::columnId" que ainda apontam para o
+  // arquivo em qualquer quadro carregado. Usado como defesa em profundidade:
+  // um arquivo do Drive so vai para a lixeira quando nenhum outro elemento
+  // continua referenciando o mesmo fileId (ex.: copias antigas que clonaram
+  // o anexo do original).
+  function attachmentFileReferences() {
+    const references = new Map();
+    allBoards().forEach(({ board: boardEntry }) => {
+      const attachmentColumnIds = new Set((boardEntry.columns || []).filter((columnEntry) => ['image', 'file'].includes(columnEntry.type)).map((columnEntry) => columnEntry.id));
+      if (!attachmentColumnIds.size) return;
+      const visitItem = (itemEntry) => {
+        if (!itemEntry) return;
+        Object.entries(itemEntry.values || {}).forEach(([columnId, value]) => {
+          if (!attachmentColumnIds.has(columnId)) return;
+          normalizeImageEntries(value).forEach((attachment) => {
+            if (!attachment?.fileId) return;
+            const key = String(attachment.fileId);
+            if (!references.has(key)) references.set(key, new Set());
+            references.get(key).add(`${itemEntry.id}::${columnId}`);
+          });
+        });
+        (itemEntry.subitems || []).forEach(visitItem);
+      };
+      (boardEntry.groups || []).forEach((groupEntry) => (groupEntry.items || []).forEach(visitItem));
+    });
+    return references;
+  }
+
+  function withoutSharedAttachmentFiles(rows = [], scopePairs = new Set()) {
+    if (!rows.length) return rows;
+    const references = attachmentFileReferences();
+    return rows.filter((row) => {
+      const owners = references.get(String(row.file_id || ''));
+      if (!owners) return true;
+      return [...owners].every((pair) => scopePairs.has(pair));
+    });
+  }
+
+  function collectTrashAttachmentRows(entry, scopePairs = null) {
     const rows = [];
     const seen = new Set();
     const fallbackBoardId = entry?.type === 'board'
@@ -6854,9 +7061,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         rawEntries.forEach((raw, order) => {
           const attachment = normalizeImageEntries([raw])[0];
           if (!attachment) return;
-          const durableAttachment = raw && typeof raw === 'object'
-            && (raw.attachmentId || raw.attachment_id || raw._attachmentSource || raw.attachmentBacked || raw.fileId || raw.file_id);
-          if (!durableAttachment) return;
+          if (scopePairs) scopePairs.add(`${itemId}::${columnId}`);
+          if (!rawAttachmentIsDurable(raw)) return;
           if (!attachment?.fileId || !isUuid(itemId) || !isUuid(columnId)) return;
           const attachmentId = isUuid(attachment.attachmentId) ? attachment.attachmentId : id('attachment');
           if (seen.has(attachmentId)) return;
@@ -6990,8 +7196,12 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   }
 
   async function syncTrashEntriesWithDrive(entries, action = 'delete') {
-    const rows = entries.flatMap((entry) => collectTrashAttachmentRows(entry));
-    await syncDriveAttachmentRows(rows, action);
+    const scopePairs = new Set();
+    const rows = entries.flatMap((entry) => collectTrashAttachmentRows(entry, scopePairs));
+    // Nunca mandar para a lixeira do Drive um arquivo que outro elemento fora
+    // do escopo excluido ainda referencia.
+    const safeRows = ['delete', 'trash'].includes(action) ? withoutSharedAttachmentFiles(rows, scopePairs) : rows;
+    await syncDriveAttachmentRows(safeRows, action);
   }
 
   async function restoreTrashAttachments(entry) {
@@ -7505,7 +7715,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       const definition = VIEW_TYPES[view];
       if (!definition) return '';
       return `<button class="atlas-v2-view-tab ${boardEntry.activeView === view ? 'is-active' : ''}" type="button" data-action="change-view" data-view="${attr(view)}"><i data-lucide="${attr(definition.icon)}"></i><span>${escapeHtml(definition.label)}</span></button>`;
-    }).join('') + (hasPermission('configure', findBoard(boardEntry.id)) ? '<button class="atlas-v2-view-tab" type="button" data-action="board-forms" title="Gerenciar formularios"><i data-lucide="clipboard-list"></i><span>Formularios</span></button>' : '') + '<button class="atlas-v2-view-tab" type="button" data-action="add-view" title="Adicionar visualização"><i data-lucide="plus"></i></button>';
+    }).join('') + (hasPermission('configure', findBoard(boardEntry.id)) ? '<button class="atlas-v2-view-tab" type="button" data-action="board-forms" title="Gerenciar formulários"><i data-lucide="clipboard-list"></i><span>Formulários</span></button>' : '') + '<button class="atlas-v2-view-tab" type="button" data-action="add-view" title="Adicionar visualização"><i data-lucide="plus"></i></button>';
   }
 
   function visibleSubitems(boardEntry, itemEntry) {
@@ -8781,7 +8991,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
           ? aggregateBoardColumn(boardEntry, columnEntry, aggregateCall.name, colMatch[1], visited)
           : aggregateSubitemColumn(boardEntry, itemEntry, aggregateCall.name, colMatch[1]))
         : 'ERRO';
-      return expression.slice(0, aggregateCall.start) + String(result) + expression.slice(aggregateCall.end);
+      return expression.slice(0, aggregateCall.start) + (typeof result === 'number' ? formulaNumberLiteral(result) : String(result)) + expression.slice(aggregateCall.end);
     }
     const seCall = findInnermostFormulaCall(expression, 'SE');
     if (seCall) {
@@ -8797,6 +9007,17 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       return expression.slice(0, seCall.start) + `(${replacement})` + expression.slice(seCall.end);
     }
     return null;
+  }
+
+  // String(1e-7) e "1e-7": o "e" quebrava o tokenizador da aritmetica e a
+  // formula inteira virava erro. Serializa sempre sem expoente.
+  function formulaNumberLiteral(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return '0';
+    const text = String(numeric);
+    if (!/e/i.test(text)) return text;
+    if (Math.abs(numeric) >= 1e21) return BigInt(Math.round(numeric)).toString();
+    return numeric.toFixed(100).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
   }
 
   // Avaliador aritmetico pequeno e deterministico. Formula antes usava
@@ -8906,7 +9127,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         // que Number() nao converte (fica NaN e cairia sempre em '0', mesmo
         // marcado). Precisa virar 1/0 antes de tentar converter como numero.
         const numeric = typeof value === 'boolean' ? (value ? 1 : 0) : Number(String(value ?? '').replace(',', '.'));
-        return Number.isFinite(numeric) ? String(numeric) : '0';
+        return Number.isFinite(numeric) ? formulaNumberLiteral(numeric) : '0';
       });
       return evaluateFormulaArithmetic(replaced);
     } finally {
@@ -10067,7 +10288,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
             redirect: 'follow',
           });
           const cleanupResult = await cleanupResponse.json().catch(() => null);
-          if (!cleanupResponse.ok || !cleanupResult?.success) throw new Error(cleanupResult?.error || 'limpeza nao confirmada');
+          if (!cleanupResponse.ok || !cleanupResult?.success) throw new Error(cleanupResult?.error || 'limpeza não confirmada');
         } catch (cleanupError) {
           runtime.data.errors = Array.isArray(runtime.data.errors) ? runtime.data.errors : [];
           runtime.data.errors.unshift({ id: id('error'), title: 'Arquivo órfão no Drive', detail: `${uploaded.name || uploaded.fileId}: ${cleanupError.message || cleanupError}`, createdAt: new Date().toISOString() });
@@ -10124,6 +10345,24 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     toast(connected ? 'Confirmando o elemento no banco...' : 'Preparando imagens no modo local...');
     setOperationProgress(imageColumn ? 'Enviando imagens' : 'Enviando arquivos', 2, `${files.length} arquivo(s)`);
     const added = [];
+    // Cada envio leva segundos: nesse meio tempo uma recarga do servidor pode
+    // trocar runtime.data (o item capturado fica orfao) e o tempo real pode
+    // acrescentar anexos de outra pessoa. Por isso o item e re-resolvido pelo
+    // id e a celula e montada a partir do valor ATUAL, sem duplicar o que o
+    // tempo real ja trouxe.
+    const writeAddedAttachments = () => {
+      const live = findItemContextById(found.item.id);
+      if (live?.found?.item) {
+        context = live;
+        found = live.found;
+      }
+      const entryKey = (entry) => realtimeImageSignature(entry) || String(entry?.id || '');
+      const addedKeys = new Set(added.map(entryKey).filter(Boolean));
+      const base = normalizeImageEntries(found.item.values?.[columnEntry.id])
+        .filter((entry) => !addedKeys.has(entryKey(entry)));
+      if (!found.item.values) found.item.values = {};
+      found.item.values[columnEntry.id] = [...base, ...added];
+    };
     target.disabled = true;
     try {
       if (connected) {
@@ -10149,7 +10388,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         }
         // Gravar na celula a cada arquivo concluido, e nao so no final: assim uma
         // falha no meio do lote nao apaga da tela o que ja foi enviado de fato.
-        found.item.values[columnEntry.id] = [...current, ...added];
+        writeAddedAttachments();
         setOperationProgress(`${file.name} concluído`, fileBase + fileShare, `${fileIndex + 1} de ${files.length}`);
       }
       if (connected) {
@@ -10321,6 +10560,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       <button type="button" data-action="viewer-fullscreen" title="Tela cheia"><i data-lucide="maximize-2"></i></button>
     </div>` : '';
     const root = document.getElementById('atlas-v2-overlay-root');
+    rememberOverlayFocus();
     const historyPanel = attachmentHistoryMarkup(data);
     root.innerHTML = `<div class="atlas-v2-overlay atlas-v2-image-overlay" data-action="overlay-backdrop"><section class="atlas-v2-image-viewer ${historyPanel ? 'has-history' : ''}" role="dialog" aria-modal="true" aria-label="Visualizador de anexos"><header><span><strong>${escapeHtml(entry.name || 'Arquivo')}</strong><small>${runtime.imageViewer.index + 1} de ${attachments.length}</small></span>${imageControls}<button type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-image-stage atlas-v2-attachment-stage ${imageLike ? 'is-image' : ''}"><button type="button" data-action="viewer-previous" title="Arquivo anterior" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button><div class="atlas-v2-viewer-media">${attachmentPreviewMarkup(entry, column)}</div><button type="button" data-action="viewer-next" title="Próximo arquivo" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button></div><footer><span>${escapeHtml(attachmentStorageLabel(entry, data.context))}</span>${entry.viewUrl ? `<a class="atlas-v2-button atlas-v2-button-quiet" href="${attr(entry.viewUrl)}" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Abrir original</a>` : ''}${hasPermission('edit', data.context) ? '<button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="viewer-remove"><i data-lucide="trash-2"></i>Remover</button>' : ''}</footer></section>${historyPanel}</div>`;
     applyImageViewerTransform();
@@ -10959,6 +11199,41 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     }
   }
 
+  // Remover um anexo apaga o registro e manda o arquivo (e todas as versoes)
+  // para a lixeira do Drive, sem passar pela lixeira do Atlas. Por isso o
+  // botao pede uma confirmacao explicita, no proprio rodape do visualizador
+  // (abrir outro modal fecharia o visualizador).
+  function askRemoveViewerImage(button) {
+    const data = viewerAttachment();
+    if (!data || !requirePermission('delete', data.context, 'remover este arquivo')) return;
+    const removed = data.attachments[runtime.imageViewer.index];
+    if (!removed || !button) return;
+    const versionCount = data.versioned && data.document ? (data.document.versions || []).length : 1;
+    const detail = versionCount > 1
+      ? `O arquivo e as suas ${versionCount} versões serão removidos`
+      : 'O arquivo será removido';
+    const confirmation = document.createElement('div');
+    confirmation.className = 'atlas-v2-viewer-remove-confirm';
+    confirmation.setAttribute('role', 'alert');
+    confirmation.innerHTML = `<small>${escapeHtml(detail)} do Atlas e enviados para a lixeira do Drive. Esta remoção não aparece na lixeira do Atlas.</small><button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="viewer-remove-cancel">Cancelar</button><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="viewer-remove-confirm"><i data-lucide="trash-2"></i>Remover ${versionCount > 1 ? `${versionCount} versões` : 'arquivo'}</button>`;
+    button.replaceWith(confirmation);
+    refreshIcons(confirmation);
+    confirmation.querySelector('[data-action="viewer-remove-cancel"]')?.focus();
+  }
+
+  function cancelRemoveViewerImage(button) {
+    const confirmation = button?.closest('.atlas-v2-viewer-remove-confirm');
+    if (!confirmation) return;
+    const original = document.createElement('button');
+    original.className = 'atlas-v2-button atlas-v2-button-danger';
+    original.type = 'button';
+    original.dataset.action = 'viewer-remove';
+    original.innerHTML = '<i data-lucide="trash-2"></i>Remover';
+    confirmation.replaceWith(original);
+    refreshIcons(original);
+    original.focus();
+  }
+
   async function removeViewerImage() {
     const data = viewerAttachment();
     if (!data || !requirePermission('delete', data.context, 'remover este arquivo')) return;
@@ -10975,12 +11250,14 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       .filter((entry) => String(entry.fileId || '').startsWith('form-image:'))
       .map((entry) => entry.attachmentId).filter(Boolean))];
     const regularAttachmentIds = attachmentIds.filter((attachmentId) => !formImageAttachmentIds.includes(attachmentId));
-    const driveFiles = [...new Map(removedEntries.filter((entry) => entry.fileId && !String(entry.fileId).startsWith('form-image:')).map((entry) => [entry.fileId, {
+    // Defesa em profundidade: um fileId ainda usado por outro elemento (copias
+    // antigas clonavam o anexo) nao vai para a lixeira do Drive.
+    const driveFiles = withoutSharedAttachmentFiles([...new Map(removedEntries.filter((entry) => entry.fileId && !String(entry.fileId).startsWith('form-image:')).map((entry) => [entry.fileId, {
       file_id: entry.fileId,
       storage_connection_id: entry.storageConnectionId || null,
       nome: entry.name || 'Arquivo',
       atlasBoardId: data.context.board.id,
-    }])).values()];
+    }])).values()], new Set([`${data.found.item.id}::${runtime.imageViewer.columnId}`]));
 
     let driveTrashed = false;
     if (driveFiles.length) {
@@ -10999,12 +11276,12 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       let deletionError = null;
       if (formImageAttachmentIds.length) {
         const result = await runtime.authClient.rpc('atlas_v2_delete_form_images', { p_attachment_ids: formImageAttachmentIds });
-        if (result.error || result.data?.length !== formImageAttachmentIds.length) deletionError = result.error || new Error('o servidor nao confirmou a exclusao das imagens do formulario');
+        if (result.error || result.data?.length !== formImageAttachmentIds.length) deletionError = result.error || new Error('o servidor não confirmou a exclusão das imagens do formulário');
         else deletedCount += result.data.length;
       }
       if (!deletionError && regularAttachmentIds.length) {
         const result = await runtime.authClient.from('atlas_v2_attachments').delete().in('id', regularAttachmentIds).select('id');
-        if (result.error || result.data?.length !== regularAttachmentIds.length) deletionError = result.error || new Error('o servidor nao confirmou todas as exclusoes');
+        if (result.error || result.data?.length !== regularAttachmentIds.length) deletionError = result.error || new Error('o servidor não confirmou todas as exclusões');
         else deletedCount += result.data.length;
       }
       if (deletionError || deletedCount !== attachmentIds.length) {
@@ -11271,21 +11548,19 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   function renderCalendar(boardEntry) {
     const month = calendarMonth(boardEntry);
-    const first = new Date(month.getFullYear(), month.getMonth(), 1);
-    const last = new Date(month.getFullYear(), month.getMonth() + 1, 0);
-    const gridStart = new Date(first);
-    gridStart.setDate(first.getDate() - first.getDay());
+    // itemTimelineRange devolve datas em UTC (meia-noite UTC). Os dias da
+    // grade tambem precisam ser UTC, como em renderMobileCalendar; misturar
+    // com meia-noite local deslocava eventos de um dia no fuso de Brasilia.
+    const first = new Date(Date.UTC(month.getFullYear(), month.getMonth(), 1));
+    const gridStartDay = 1 - first.getUTCDay();
     const rows = flatBoardItems(boardEntry).map((entry) => ({ ...entry, range: itemTimelineRange(boardEntry, entry.item) })).filter((entry) => entry.range);
-    const days = Array.from({ length: 42 }, (_, index) => {
-      const date = new Date(gridStart);
-      date.setDate(gridStart.getDate() + index);
-      return date;
-    });
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const days = Array.from({ length: 42 }, (_, index) => new Date(Date.UTC(month.getFullYear(), month.getMonth(), gridStartDay + index)));
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     return `<section class="atlas-v2-calendar"><header class="atlas-v2-view-heading"><div><span>AGENDA DO QUADRO</span><h2>${month.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</h2><p>${rows.length} registro(s) com data ou período.</p></div><div class="atlas-v2-calendar-controls"><button type="button" data-action="calendar-prev" title="Mês anterior"><i data-lucide="chevron-left"></i></button><button type="button" data-action="calendar-today">Hoje</button><button type="button" data-action="calendar-next" title="Próximo mês"><i data-lucide="chevron-right"></i></button></div></header><div class="atlas-v2-calendar-week">${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day) => `<span>${day}</span>`).join('')}</div><div class="atlas-v2-calendar-grid">${days.map((date) => {
       const key = date.toISOString().slice(0, 10);
       const entries = rows.filter((entry) => entry.range.start <= date && entry.range.end >= date);
-      return `<article class="${date.getMonth() !== month.getMonth() ? 'is-outside' : ''} ${key === todayKey ? 'is-today' : ''}"><header><b>${date.getDate()}</b>${key === todayKey ? '<span>HOJE</span>' : ''}</header><div>${entries.slice(0, 4).map((entry) => `<button type="button" data-action="calendar-open-item" data-item-id="${attr(entry.item.id)}" style="--event-color:${attr(entry.group.color || '#20d6f2')}"><strong>${escapeHtml(entry.item.name)}</strong><small>${escapeHtml(entry.group.name)}</small></button>`).join('')}${entries.length > 4 ? `<span class="atlas-v2-calendar-more">+${entries.length - 4}</span>` : ''}</div></article>`;
+      return `<article class="${date.getUTCMonth() !== month.getMonth() ? 'is-outside' : ''} ${key === todayKey ? 'is-today' : ''}"><header><b>${date.getUTCDate()}</b>${key === todayKey ? '<span>HOJE</span>' : ''}</header><div>${entries.slice(0, 4).map((entry) => `<button type="button" data-action="calendar-open-item" data-item-id="${attr(entry.item.id)}" style="--event-color:${attr(entry.group.color || '#20d6f2')}"><strong>${escapeHtml(entry.item.name)}</strong><small>${escapeHtml(entry.group.name)}</small></button>`).join('')}${entries.length > 4 ? `<span class="atlas-v2-calendar-more">+${entries.length - 4}</span>` : ''}</div></article>`;
     }).join('')}</div></section>`;
   }
 
@@ -12066,7 +12341,14 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       await rollbackStagedTrash([trashEntry], `A obra não foi excluída porque o armazenamento não confirmou a remoção dos arquivos: ${error.message || error}`);
       return;
     }
-    found.collection.splice(index, 1);
+    // Os awaits acima (hidratacao, lixeira, Drive) podem ter reordenado a
+    // colecao ou ate substituido runtime.data. Remover pelo id, recalculando a
+    // posicao agora, evita excluir a obra vizinha.
+    const currentContext = findBoard(context.board.id) || context;
+    const current = findItem(currentContext.board, itemId);
+    const currentCollection = current?.collection || found.collection;
+    const currentIndex = currentCollection.findIndex((entry) => entry.id === itemId);
+    if (currentIndex >= 0) currentCollection.splice(currentIndex, 1);
     runtime.selectedItems.delete(found.item.id);
     runtime.workFilter = '';
     const remoteDeleteIds = itemTreeIds(found.item, []);
@@ -12168,7 +12450,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     });
     const deniedCount = evaluatedIds.filter((entry) => !entry.allowed).length;
     itemIds = evaluatedIds.filter((entry) => entry.allowed).map((entry) => entry.itemId);
-    if (deniedCount) toast(`Sem permissão para excluir ${deniedCount} obra(s); a ação foi aplicada apenas ao restante.`, true);
+    if (deniedCount) toast(`Sem permissão para excluir ${deniedCount} elemento(s); a ação foi aplicada apenas ao restante.`, true);
     if (!itemIds.length) return;
     const parentIds = new Set(itemIds.filter((itemId) => { const found = findItem(context.board, itemId); return found && !found.parent; }));
     // O retrato salvo na lixeira e montado a partir do que ja esta na memoria
@@ -12217,21 +12499,51 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     }
   }
 
-  function duplicateItemTree(source, parentId = null, root = true) {
+  // Anexos persistidos (Drive + atlas_v2_attachments) nao podem ser clonados:
+  // a copia ficaria com o mesmo attachmentId/fileId do original e, ao excluir
+  // a copia, o arquivo do original iria para a lixeira do Drive. Por isso as
+  // copias saem sem esses anexos; links simples (sem fileId) sao mantidos.
+  function stripDurableAttachmentValues(values, attachmentColumnIds = null, stats = null) {
+    Object.keys(values || {}).forEach((columnId) => {
+      if (attachmentColumnIds && !attachmentColumnIds.has(columnId)) return;
+      const original = values[columnId];
+      const entries = parseImageValue(original);
+      if (!entries.some(rawAttachmentIsDurable)) return;
+      const kept = entries.filter((raw) => !rawAttachmentIsDurable(raw));
+      if (stats) stats.stripped = (stats.stripped || 0) + (entries.length - kept.length);
+      if (Array.isArray(original)) values[columnId] = kept;
+      else values[columnId] = kept.length ? JSON.stringify(kept) : '';
+    });
+  }
+
+  function boardAttachmentColumnIds(boardEntry) {
+    return new Set((boardEntry?.columns || []).filter((columnEntry) => ['image', 'file'].includes(columnEntry.type)).map((columnEntry) => columnEntry.id));
+  }
+
+  function duplicateItemTree(source, parentId = null, root = true, options = {}) {
     const copy = deepClone(source);
     copy.id = id(parentId ? 'subitem' : 'item');
     copy.parentId = parentId;
     if (root) copy.name = `${copy.name} - cópia`;
-    copy.subitems = (source.subitems || []).map((child) => duplicateItemTree(child, copy.id, false));
+    if (copy.values && typeof copy.values === 'object') stripDurableAttachmentValues(copy.values, options.attachmentColumnIds || null, options.stats || null);
+    copy.subitems = (source.subitems || []).map((child) => duplicateItemTree(child, copy.id, false, options));
     return copy;
+  }
+
+  function notifyAttachmentsNotCopied(stats) {
+    if (!stats?.stripped) return;
+    toast(stats.stripped === 1
+      ? 'O anexo não foi copiado: envie o arquivo novamente na cópia, se precisar.'
+      : `${stats.stripped} anexos não foram copiados: envie os arquivos novamente na cópia, se precisar.`);
   }
 
   function duplicateItem(itemId) {
     const context = findBoard();
     const found = context && findItem(context.board, itemId);
     if (!found) return;
-    if (!requirePermission('create', { ...context, groupId: found.group.id, itemId }, 'duplicar esta obra')) return;
-    const copy = duplicateItemTree(found.item, found.parent?.id || null, true);
+    if (!requirePermission('create', { ...context, groupId: found.group.id, itemId }, 'duplicar este elemento')) return;
+    const copyStats = { stripped: 0 };
+    const copy = duplicateItemTree(found.item, found.parent?.id || null, true, { attachmentColumnIds: boardAttachmentColumnIds(context.board), stats: copyStats });
     if (found.parent) copy.subitems = [];
     const index = found.collection.findIndex((entry) => entry.id === itemId);
     found.collection.splice(index + 1, 0, copy);
@@ -12243,6 +12555,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     saveData('Item duplicado', { remote: false });
     persistRemoteItemsSoon(context, ids);
     render();
+    notifyAttachmentsNotCopied(copyStats);
   }
 
   function crossBoardDestinationOptions(sourceBoardId, selectedBoardId = '', selectedGroupId = '') {
@@ -12998,7 +13311,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     openDrawer({
       title: 'Configurar quadro',
       subtitle: boardEntry.name,
-      body: `<form id="atlas-v2-board-settings-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Nome</span><input name="name" maxlength="80" required value="${attr(boardEntry.name)}"></label><label class="atlas-v2-field is-wide"><span>Descrição</span><textarea name="description" maxlength="180">${escapeHtml(boardEntry.description)}</textarea></label>${window.AtlasIconGallery.markup(boardEntry.icon || 'table-2')}<label class="atlas-v2-field"><span>Acesso</span><select name="access">${Object.entries(ACCESS).map(([key, value]) => `<option value="${key}" ${boardEntry.access === key ? 'selected' : ''}>${escapeHtml(value.label)}</option>`).join('')}</select></label><label class="atlas-v2-field"><span>Coluna de prazo/SLA</span><select name="slaDateColumnId"><option value="">Detecção automática</option>${dateOptions}</select></label><label class="atlas-v2-field"><span>Alerta antecipado</span><input name="slaWarningDays" type="number" min="0" max="90" value="${Number(boardEntry.settings?.slaWarningDays ?? 2)}"><small>Dias antes do vencimento.</small></label><label class="atlas-v2-field is-wide"><span>Quem recebe aviso de prazo</span><select name="slaRecipientIds" multiple size="4">${recipientOptions}</select><small>Nenhum selecionado: avisa todos os administradores e supervisores.</small></label></form><h3>Colunas</h3><div class="atlas-v2-settings-list">${boardEntry.columns.map((entry, index) => `<div class="atlas-v2-settings-row"><i data-lucide="${attr(COLUMN_TYPES[entry.type]?.icon || 'type')}"></i><span><strong>${escapeHtml(entry.name)}</strong><small>${escapeHtml(COLUMN_TYPES[entry.type]?.label || entry.type)} · ${Number(entry.width || 160)} px</small></span><div class="atlas-v2-settings-actions"><button class="atlas-v2-icon-button" type="button" data-action="move-column" data-column-id="${attr(entry.id)}" data-direction="-1" title="Mover para esquerda" ${index === 0 ? 'disabled' : ''}><i data-lucide="arrow-left"></i></button><button class="atlas-v2-icon-button" type="button" data-action="move-column" data-column-id="${attr(entry.id)}" data-direction="1" title="Mover para direita" ${index === boardEntry.columns.length - 1 ? 'disabled' : ''}><i data-lucide="arrow-right"></i></button>${entry.type === 'status' ? `<button class="atlas-v2-icon-button" type="button" data-action="edit-status-colors" data-column-id="${attr(entry.id)}" title="Configurar status: cores e quais encerram o item"><i data-lucide="palette"></i></button>` : ''}<button class="atlas-v2-icon-button" type="button" data-action="edit-column" data-column-id="${attr(entry.id)}" title="Editar"><i data-lucide="pencil"></i></button><button class="atlas-v2-icon-button" type="button" data-action="delete-column" data-column-id="${attr(entry.id)}" title="Excluir"><i data-lucide="trash-2"></i></button></div></div>`).join('')}</div>`,
+      body: `<form id="atlas-v2-board-settings-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Nome</span><input name="name" maxlength="80" required value="${attr(boardEntry.name)}"></label><label class="atlas-v2-field is-wide"><span>Descrição</span><textarea name="description" maxlength="180">${escapeHtml(boardEntry.description)}</textarea></label>${window.AtlasIconGallery.markup(boardEntry.icon || 'table-2')}<label class="atlas-v2-field"><span>Acesso</span><select name="access">${Object.entries(ACCESS).map(([key, value]) => `<option value="${key}" ${boardEntry.access === key ? 'selected' : ''}>${escapeHtml(value.label)}</option>`).join('')}</select></label><label class="atlas-v2-field"><span>Coluna de prazo/SLA</span><select name="slaDateColumnId"><option value="">Detecção automática</option>${dateOptions}</select></label><label class="atlas-v2-field"><span>Alerta antecipado</span><input name="slaWarningDays" type="number" min="0" max="90" value="${Number(boardEntry.settings?.slaWarningDays ?? 2)}"><small>Dias antes do vencimento.</small></label><label class="atlas-v2-field is-wide"><span>Quem recebe aviso de prazo</span><select name="slaRecipientIds" multiple size="4">${recipientOptions}</select><small>Nenhum selecionado: avisa todos os administradores e supervisores.</small></label></form><h3>Colunas</h3><div class="atlas-v2-settings-list">${boardEntry.columns.map((entry, index) => `<div class="atlas-v2-settings-row"><i data-lucide="${attr(COLUMN_TYPES[entry.type]?.icon || 'type')}"></i><span><strong>${escapeHtml(entry.name)}</strong><small>${escapeHtml(COLUMN_TYPES[entry.type]?.label || entry.type)} · ${Number(entry.width || 160)} px</small></span><div class="atlas-v2-settings-actions"><button class="atlas-v2-icon-button" type="button" data-action="move-column" data-column-id="${attr(entry.id)}" data-direction="-1" title="Mover para esquerda" ${index === 0 ? 'disabled' : ''}><i data-lucide="arrow-left"></i></button><button class="atlas-v2-icon-button" type="button" data-action="move-column" data-column-id="${attr(entry.id)}" data-direction="1" title="Mover para direita" ${index === boardEntry.columns.length - 1 ? 'disabled' : ''}><i data-lucide="arrow-right"></i></button>${entry.type === 'status' ? `<button class="atlas-v2-icon-button" type="button" data-action="edit-status-colors" data-column-id="${attr(entry.id)}" title="Configurar status: cores e quais encerram o item"><i data-lucide="palette"></i></button>` : ''}<button class="atlas-v2-icon-button" type="button" data-action="edit-column" data-column-id="${attr(entry.id)}" title="Editar"><i data-lucide="pencil"></i></button><button class="atlas-v2-icon-button" type="button" data-action="delete-column" data-column-id="${attr(entry.id)}" title="Excluir ${attr(entry.name)}" aria-label="Excluir ${attr(entry.name)}"><i data-lucide="trash-2"></i></button></div></div>`).join('')}</div>`,
       actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="close-overlay">Fechar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-board-settings-form">Salvar quadro</button>`,
     });
   }
@@ -13037,6 +13350,45 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     columns.forEach((columnEntry, index) => { columnEntry.order = index; });
     saveData('Coluna reorganizada');
     openBoardSettings();
+  }
+
+  // Excluir coluna era um clique so no icone de lixeira. Agora mostra quantos
+  // valores (e arquivos) serao afetados antes de mover para a lixeira.
+  async function openDeleteColumnModal(columnId) {
+    const context = findBoard();
+    if (!context) return;
+    if (!requirePermission('configure', context, 'excluir esta coluna')) return;
+    const target = context.board.columns.find((entry) => entry.id === columnId);
+    if (!target) return;
+    if (runtime.remoteMode && runtime.authClient) {
+      const itemIds = flatBoardItems(context.board).map(({ item }) => item.id);
+      try { await hydrateBoardRemoteData(context.board.id, { itemIds }); }
+      catch (error) { toast(`Não foi possível confirmar todos os valores da coluna: ${error.message || error}`, true); return; }
+    }
+    const isAttachment = ['image', 'file'].includes(target.type);
+    let filled = 0;
+    let files = 0;
+    flatBoardItems(context.board).forEach(({ item: itemEntry }) => {
+      const value = itemEntry.values?.[columnId];
+      if (isAttachment) {
+        const count = normalizeImageEntries(value).length;
+        if (count) { filled += 1; files += count; }
+        return;
+      }
+      if (value === null || value === undefined || value === false) return;
+      if (typeof value === 'string' && !value.trim()) return;
+      if (Array.isArray(value) && !value.length) return;
+      filled += 1;
+    });
+    const summary = filled
+      ? `${filled} ${filled === 1 ? 'elemento tem valor preenchido' : 'elementos têm valor preenchido'} nesta coluna${isAttachment && files ? ` (${files} ${files === 1 ? 'arquivo, que irá' : 'arquivos, que irão'} para a lixeira do Drive)` : ''}.`
+      : 'Nenhum elemento tem valor preenchido nesta coluna.';
+    openModal({
+      title: 'Excluir coluna',
+      subtitle: target.name,
+      body: `<div class="atlas-v2-confirm-card"><i data-lucide="triangle-alert"></i><div><strong>A coluna será movida para a lixeira com os seus valores.</strong><p>${escapeHtml(summary)} Um Admin poderá restaurá-la pela aba Sistema.</p></div></div>`,
+      actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="board-settings">Cancelar</button><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="confirm-delete-column" data-column-id="${attr(columnId)}"><i data-lucide="trash-2"></i>Mover para lixeira</button>`,
+    });
   }
 
   async function deleteColumn(columnId) {
@@ -13147,8 +13499,9 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     // Trocar so o pai deixava os subitens da copia com o MESMO id dos subitens
     // originais, o que fazia findItem devolver o item errado e provocava
     // conflito de chave ao gravar no banco.
+    const groupCopyStats = { stripped: 0 };
     copy.items = (Array.isArray(copy.items) ? copy.items : []).map((entry) => {
-      const itemCopy = duplicateItemTree(entry, null, false);
+      const itemCopy = duplicateItemTree(entry, null, false, { attachmentColumnIds: boardAttachmentColumnIds(context.board), stats: groupCopyStats });
       const setGroup = (node) => {
         node.groupId = copy.id;
         columnIds.forEach((newId, oldId) => {
@@ -13172,6 +13525,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     saveData('Grupo duplicado', { remote: false });
     persistRemoteItemsSoon(context, newIds);
     render();
+    notifyAttachmentsNotCopied(groupCopyStats);
   }
 
   function openWorkspaceMenu() {
@@ -13395,9 +13749,9 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         ? cleaned.replace(/\./g, '').replace(',', '.')
         : cleaned.replace(/,/g, '');
     } else if (lastComma >= 0) {
-      // Apenas virgula: decimal no padrao brasileiro, exceto quando ha varias
-      // virgulas (milhar) ou exatamente tres casas apos uma unica virgula.
-      normalized = occurrences(',') === 1 && digitsAfter(lastComma) !== 3
+      // Apenas virgula: decimal no padrao brasileiro ("0,500" = 0,5). Varias
+      // virgulas so podem ser separador de milhar.
+      normalized = occurrences(',') === 1
         ? cleaned.replace(',', '.')
         : cleaned.replace(/,/g, '');
     } else if (lastDot >= 0) {
@@ -13704,7 +14058,11 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     let skipped = 0;
     closeOverlay();
     setOperationProgress('Organizando dados do arquivo', 5, `0 de ${preview.rows.length}`);
-    importRows.forEach(({ row, parentIndex }, rowIndex) => {
+    // KMZ com tipo principal: o vinculo vem por indice de linha (plan), nao
+    // por nome. Dois itens principais com o mesmo nome recebiam todos os
+    // subitens no primeiro deles.
+    const createdByRowIndex = new Map();
+    importRows.forEach(({ row, index: sourceIndex, parentIndex }, rowIndex) => {
       const name = String(row[nameHeader] || 'Item importado').trim() || 'Item importado';
       const groupValue = sameGroup ? '' : groupHeader ? row[groupHeader] : '';
       const parentName = mainType
@@ -13729,7 +14087,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       });
       if (parentName) {
         const parentKey = `${target.id}:${normalizeSearchText(parentName)}`;
-        let parent = importedParents.get(parentKey)
+        let parent = (mainType && parentIndex >= 0 ? createdByRowIndex.get(parentIndex) : null)
+          || importedParents.get(parentKey)
           || target.items.find((entry) => normalizeSearchText(entry.name) === normalizeSearchText(parentName));
         if (!parent) {
           parent = item(id('item'), target.id, parentName, {});
@@ -13746,6 +14105,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       } else {
         newItem.order = nextItemOrder(target.items);
         target.items.push(newItem);
+        if (Number.isInteger(sourceIndex)) createdByRowIndex.set(sourceIndex, newItem);
       }
       createdIds.push(newItem.id);
       existingNames.add(duplicateKey);
@@ -13861,9 +14221,9 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   function openPublicForms() {
     const context = findBoard();
-    if (!context || !requirePermission('configure', context, 'construir formularios')) return;
+    if (!context || !requirePermission('configure', context, 'construir formulários')) return;
     if (!runtime.authClient || !runtime.remoteMode) {
-      toast('Conecte este quadro ao servidor para publicar formularios.', true);
+      toast('Conecte este quadro ao servidor para publicar formulários.', true);
       return;
     }
     void window.AtlasPublicForms.open({
@@ -14357,7 +14717,11 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     dot.hidden = unread === 0;
     dot.dataset.count = String(unread);
     const button = dot.closest('button');
-    if (button) button.title = unread ? `Notificações · ${unread} não lida(s)` : 'Notificações';
+    if (button) {
+      const label = unread ? `Notificações, ${unread} não ${unread === 1 ? 'lida' : 'lidas'}` : 'Notificações';
+      button.title = label;
+      button.setAttribute('aria-label', label);
+    }
   }
 
   async function openNotificationsDrawer() {
@@ -14509,23 +14873,128 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   }
 
 
+  // Guarda o elemento que abriu a camada (so quando nenhuma camada estava
+  // aberta), para devolver o foco a ele ao fechar.
+  function rememberOverlayFocus() {
+    const root = document.getElementById('atlas-v2-overlay-root');
+    if (root && !root.childElementCount) {
+      const active = document.activeElement;
+      runtime.overlayReturnFocus = active && active !== document.body ? active : null;
+    }
+  }
+
+  function focusOverlayDialog(root) {
+    requestAnimationFrame(() => {
+      const dialog = root.querySelector('[role="dialog"]');
+      if (!dialog || dialog.contains(document.activeElement)) return;
+      const preferred = root.querySelector('[autofocus]');
+      if (preferred) preferred.focus();
+      else dialog.focus({ preventScroll: true });
+    });
+  }
+
   function openModal({ title, subtitle, body, actions }) {
     const root = document.getElementById('atlas-v2-overlay-root');
-    root.innerHTML = `<div class="atlas-v2-overlay" data-action="overlay-backdrop"><section class="atlas-v2-modal" role="dialog" aria-modal="true"><header class="atlas-v2-modal-head"><div><h2>${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="atlas-v2-icon-button" type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-modal-body">${body}</div><footer class="atlas-v2-modal-foot">${actions || ''}</footer></section></div>`;
+    rememberOverlayFocus();
+    runtime.overlayDirty = false;
+    root.innerHTML = `<div class="atlas-v2-overlay" data-action="overlay-backdrop"><section class="atlas-v2-modal" role="dialog" aria-modal="true" aria-labelledby="atlas-v2-overlay-title" tabindex="-1"><header class="atlas-v2-modal-head"><div><h2 id="atlas-v2-overlay-title">${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="atlas-v2-icon-button" type="button" data-action="close-overlay" title="Fechar" aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-modal-body">${body}</div><footer class="atlas-v2-modal-foot">${actions || ''}</footer></section></div>`;
     refreshIcons(root);
-    requestAnimationFrame(() => root.querySelector('[autofocus]')?.focus());
+    focusOverlayDialog(root);
   }
 
   function openDrawer({ title, subtitle, body, actions }) {
     const root = document.getElementById('atlas-v2-overlay-root');
-    root.innerHTML = `<div class="atlas-v2-overlay" data-action="overlay-backdrop"><aside class="atlas-v2-drawer" role="dialog" aria-modal="true"><header class="atlas-v2-drawer-head"><div><h2>${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="atlas-v2-icon-button" type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-drawer-body">${body}</div><footer class="atlas-v2-drawer-foot">${actions || ''}</footer></aside></div>`;
+    rememberOverlayFocus();
+    runtime.overlayDirty = false;
+    root.innerHTML = `<div class="atlas-v2-overlay" data-action="overlay-backdrop"><aside class="atlas-v2-drawer" role="dialog" aria-modal="true" aria-labelledby="atlas-v2-overlay-title" tabindex="-1"><header class="atlas-v2-drawer-head"><div><h2 id="atlas-v2-overlay-title">${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}</div><button class="atlas-v2-icon-button" type="button" data-action="close-overlay" title="Fechar" aria-label="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-drawer-body">${body}</div><footer class="atlas-v2-drawer-foot">${actions || ''}</footer></aside></div>`;
     refreshIcons(root);
+    focusOverlayDialog(root);
   }
 
   function closeOverlay() {
     const root = document.getElementById('atlas-v2-overlay-root');
+    const hadOverlay = Boolean(root?.childElementCount);
     if (root) root.innerHTML = '';
     runtime.imageViewer = null;
+    runtime.overlayDirty = false;
+    const returnFocus = runtime.overlayReturnFocus;
+    runtime.overlayReturnFocus = null;
+    if (hadOverlay && returnFocus?.isConnected && typeof returnFocus.focus === 'function') {
+      try { returnFocus.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }
+
+  // Marca a camada aberta como "com dados digitados". Campos de busca e de
+  // arquivo nao contam: perder um filtro nao e perda de trabalho.
+  function markOverlayDirty(event) {
+    const field = event.target;
+    if (!field?.closest?.('#atlas-v2-overlay-root [role="dialog"]')) return;
+    if (!field.matches?.('input, textarea, select')) return;
+    if (field.matches('[type="search"], [type="file"]') || field.closest('[data-overlay-ignore-dirty]')) return;
+    runtime.overlayDirty = true;
+  }
+
+  // Esc e clique fora do modal: se ha algo digitado, pede confirmacao em vez
+  // de descartar em silencio. Os botoes Fechar/Cancelar continuam explicitos.
+  function requestDismissOverlay() {
+    const root = document.getElementById('atlas-v2-overlay-root');
+    const dialog = root?.querySelector('[role="dialog"]');
+    const prompt = dialog?.querySelector('.atlas-v2-overlay-discard');
+    if (prompt) {
+      dismissOverlayDiscardPrompt();
+      return;
+    }
+    if (runtime.overlayDirty && dialog && !runtime.importReviewOpen && !runtime.importDiscardOpen && !globalThis.AtlasPublicForms?.hasUnsavedDraft?.()) {
+      const anchor = dialog.querySelector('.atlas-v2-modal-foot, .atlas-v2-drawer-foot') || dialog;
+      const bar = document.createElement('div');
+      bar.className = 'atlas-v2-overlay-discard';
+      bar.setAttribute('role', 'alert');
+      bar.innerHTML = '<span>Descartar o que foi digitado?</span><button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="overlay-discard-keep">Continuar editando</button><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="overlay-discard-confirm">Descartar</button>';
+      anchor.prepend(bar);
+      bar.querySelector('[data-action="overlay-discard-keep"]')?.focus();
+      return;
+    }
+    requestCloseOverlay();
+  }
+
+  function dismissOverlayDiscardPrompt() {
+    const prompt = document.querySelector('#atlas-v2-overlay-root .atlas-v2-overlay-discard');
+    const dialog = prompt?.closest('[role="dialog"]');
+    prompt?.remove();
+    const field = dialog?.querySelector('input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])');
+    (field || dialog)?.focus?.();
+  }
+
+  // Mantem o Tab dentro do modal/gaveta aberto (aria-modal).
+  function trapOverlayFocus(event) {
+    const dialog = document.querySelector('#atlas-v2-overlay-root [role="dialog"][aria-modal="true"]');
+    if (!dialog) return false;
+    const focusable = [...dialog.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((entry) => !entry.hidden && entry.offsetParent !== null);
+    if (!focusable.length) {
+      event.preventDefault();
+      dialog.focus();
+      return true;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (!dialog.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return true;
+    }
+    if (event.shiftKey && (active === first || active === dialog)) {
+      event.preventDefault();
+      last.focus();
+      return true;
+    }
+    if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+      return true;
+    }
+    return false;
   }
 
   function toast(message, error = false) {
@@ -14538,10 +15007,18 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     const entry = document.createElement('div');
     entry.className = `atlas-v2-toast ${error ? 'is-error' : ''}`;
     entry.dataset.signature = signature;
-    entry.innerHTML = `<i data-lucide="${error ? 'triangle-alert' : 'circle-check'}"></i><span>${escapeHtml(message)}</span>`;
+    // Erros ficam ate a pessoa fechar (2,6 s nao da tempo de ler uma
+    // explicacao) e sao anunciados de imediato por leitores de tela.
+    if (error) entry.setAttribute('role', 'alert');
+    entry.innerHTML = `<i data-lucide="${error ? 'triangle-alert' : 'circle-check'}"></i><span>${escapeHtml(message)}</span>${error ? '<button class="atlas-v2-toast-close" type="button" data-action="toast-close" title="Fechar aviso" aria-label="Fechar aviso"><i data-lucide="x"></i></button>' : ''}`;
     region.appendChild(entry);
     refreshIcons(entry);
-    setTimeout(() => entry.remove(), 2600);
+    if (!error) setTimeout(() => entry.remove(), 2600);
+    else {
+      // Evita acumular avisos antigos: no maximo 4 erros na tela.
+      const errors = [...region.querySelectorAll('.atlas-v2-toast.is-error')];
+      errors.slice(0, Math.max(0, errors.length - 4)).forEach((old) => old.remove());
+    }
   }
 
   function openSidebar() {
@@ -14666,7 +15143,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       'bulk-move': 'edit', 'bulk-move-board': 'edit', 'item-move-board': 'edit', 'bulk-edit': 'edit', sort: 'edit', 'rename-work': 'edit',
       'delete-item': 'delete', 'bulk-delete': 'delete', 'delete-work': 'delete', 'confirm-delete-work': 'delete', 'confirm-delete-items': 'delete', 'confirm-delete-group': 'delete',
       'add-group': 'configure', 'add-column': 'configure', 'group-menu': 'configure', 'edit-group': 'configure', 'duplicate-group': 'configure', 'delete-group': 'configure',
-      'board-settings': 'configure', 'board-config': 'configure', 'edit-column': 'configure', 'edit-status-colors': 'configure', 'move-column': 'configure', 'delete-column': 'configure', automations: 'configure', 'automation-new': 'configure', 'automation-edit': 'configure', 'automation-toggle': 'configure', 'automation-delete': 'configure', 'automation-confirm-delete': 'configure', 'automation-templates': 'configure', 'automation-use-template': 'configure', 'automation-run': 'configure', 'automation-history': 'configure',
+      'board-settings': 'configure', 'board-config': 'configure', 'edit-column': 'configure', 'edit-status-colors': 'configure', 'move-column': 'configure', 'delete-column': 'configure', 'confirm-delete-column': 'configure', automations: 'configure', 'automation-new': 'configure', 'automation-edit': 'configure', 'automation-toggle': 'configure', 'automation-delete': 'configure', 'automation-confirm-delete': 'configure', 'automation-templates': 'configure', 'automation-use-template': 'configure', 'automation-run': 'configure', 'automation-history': 'configure',
     };
     if (protectedActions[action] && !requirePermission(protectedActions[action], context, 'executar esta ação')) return;
     if (protectedActions[action] && !await confirmServerConnection()) return;
@@ -14677,7 +15154,10 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       'close-sidebar': closeSidebar,
       'toggle-sidebar': toggleSidebar,
       'close-overlay': requestCloseOverlay,
-      'overlay-backdrop': requestCloseOverlay,
+      'overlay-backdrop': requestDismissOverlay,
+      'overlay-discard-keep': dismissOverlayDiscardPrompt,
+      'overlay-discard-confirm': () => { runtime.overlayDirty = false; requestCloseOverlay(); },
+      'toast-close': () => target.closest('.atlas-v2-toast')?.remove(),
       'import-resume': openImportPreview,
       'import-discard': discardImportReview,
       'test-create-storage': testCreateStorageConnection,
@@ -14692,7 +15172,9 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       'viewer-reset': resetImageViewer,
       'viewer-rotate': rotateImageViewer,
       'viewer-fullscreen': toggleImageViewerFullscreen,
-      'viewer-remove': removeViewerImage,
+      'viewer-remove': () => askRemoveViewerImage(target),
+      'viewer-remove-cancel': () => cancelRemoveViewerImage(target),
+      'viewer-remove-confirm': () => { void removeViewerImage(); },
       'viewer-open-version': () => openAttachmentVersion(target.dataset.versionIndex),
       'viewer-label-version': () => openVersionLabelModal(target.dataset.versionIndex),
       'viewer-remove-version': () => { void removeAttachmentVersion(target.dataset.versionIndex); },
@@ -14863,7 +15345,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       'edit-column': () => { const columnId = target.dataset.columnId; closeOverlay(); openColumnModal(columnId); },
       'edit-status-colors': () => { const columnId = target.dataset.columnId; closeOverlay(); openStatusColorsModal(columnId); },
       'move-column': () => moveColumn(target.dataset.columnId, target.dataset.direction),
-      'delete-column': () => deleteColumn(target.dataset.columnId),
+      'delete-column': () => { void openDeleteColumnModal(target.dataset.columnId); },
+      'confirm-delete-column': () => { void deleteColumn(target.dataset.columnId); },
       'share-board': openShareDrawer,
       'global-search': openGlobalSearch,
       'notifications': openNotificationsDrawer,
@@ -15531,6 +16014,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   function handleKeydown(event) {
     if (document.body.classList.contains('atlas-v2-auth-locked')) return;
+    if (event.key === 'Tab' && !event.defaultPrevented && trapOverlayFocus(event)) return;
     // O menu da coluna e a camada mais de cima: Escape fecha ele primeiro, sem
     // mexer no modal que porventura esteja atras.
     if (runtime.columnMenu && event.key === 'Escape') {
@@ -15570,7 +16054,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       openGlobalSearch();
     }
     if (event.key === 'Escape') {
-      requestCloseOverlay();
+      requestDismissOverlay();
       closeSidebar();
     }
   }
@@ -15594,6 +16078,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       // rede travada de proposito, havia requisicao pendente e mesmo assim o
       // navegador deixava fechar sem avisar.
       || (runtime.itemPersistQueues && runtime.itemPersistQueues.size > 0)
+      || runtime.itemValueRpcInFlight > 0
       || runtime.importReviewOpen,
     );
   }

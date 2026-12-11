@@ -4,6 +4,22 @@
   const MAX_KML_BYTES = 20 * 1024 * 1024;
   const MAX_ENTRIES = 1000;
   const decoder = new TextDecoder('utf-8', { fatal: true });
+  const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  // KML deveria ser UTF-8, mas exportacoes antigas (Windows) chegam em
+  // windows-1252. Em vez de falhar com o erro cru do TextDecoder, tenta a
+  // codificacao legada e so entao explica o problema.
+  function decodeKml(bytes) {
+    try {
+      return decoder.decode(bytes);
+    } catch (_) {
+      try {
+        return new TextDecoder('windows-1252').decode(bytes);
+      } catch (__) {
+        throw new Error('O arquivo KML precisa estar em UTF-8. Salve-o novamente com essa codificação e tente de novo.');
+      }
+    }
+  }
 
   function children(element, name) {
     return Array.from(element.children).filter((child) => child.localName === name);
@@ -72,7 +88,7 @@
       for (const chunk of chunks) { content.set(chunk, position); position += chunk.length; }
     }
     if (content.length !== selected.expanded || content.length > MAX_KML_BYTES) throw new Error('Tamanho do KML inconsistente.');
-    return decoder.decode(content);
+    return decodeKml(content);
   }
 
   function parseKml(xml) {
@@ -114,7 +130,7 @@
             if (/^(tipo|type|categoria|category)$/i.test(key)) {
               itemType = (node.localName === 'Data' ? childText(node, 'value') : node.textContent.trim()) || itemType;
             }
-            if (!key || ['Nome', 'Setor', 'Elemento pai', 'Descrição', 'Localização', 'Geometria'].includes(key)) continue;
+            if (!key || RESERVED_KEYS.has(key) || ['Nome', 'Setor', 'Elemento pai', 'Descrição', 'Localização', 'Geometria'].includes(key)) continue;
             extraNames.add(key);
             row[key] = node.localName === 'Data' ? childText(node, 'value') : node.textContent.trim();
           }
@@ -160,8 +176,10 @@
     coordinateKey,
     plan,
     async read(file) {
+      if (!/\.kmz$/i.test(file.name) && Number(file.size) > MAX_KML_BYTES) throw new Error('O arquivo KML ultrapassa o limite de 20 MB.');
       const buffer = await file.arrayBuffer();
-      const xml = /\.kmz$/i.test(file.name) ? await kmlFromKmz(buffer) : decoder.decode(buffer);
+      if (!/\.kmz$/i.test(file.name) && buffer.byteLength > MAX_KML_BYTES) throw new Error('O arquivo KML ultrapassa o limite de 20 MB.');
+      const xml = /\.kmz$/i.test(file.name) ? await kmlFromKmz(buffer) : decodeKml(new Uint8Array(buffer));
       return parseKml(xml);
     },
   };

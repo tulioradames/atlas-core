@@ -9,8 +9,16 @@
       method, credentials: 'omit', cache: 'no-store',
       ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
     });
-    const result = await response.json();
-    if (!response.ok || result.error) throw new Error(result.error || 'Nao foi possivel concluir. Tente novamente.');
+    // Um proxy ou pagina de erro devolve HTML: response.json() estourava com
+    // "Unexpected token '<'" e essa frase aparecia para quem abriu o link.
+    let result = null;
+    try { result = await response.json(); } catch (_) { result = null; }
+    if (!result || typeof result !== 'object') {
+      throw new Error(response.ok
+        ? 'O servidor respondeu de forma inesperada. Recarregue a página em alguns instantes.'
+        : 'Não foi possível abrir o formulário agora. Confira o link recebido ou tente novamente em alguns minutos.');
+    }
+    if (!response.ok || result.error) throw new Error(result.error || 'Não foi possível concluir. Tente novamente.');
     return result;
   }
   function submitApi(body, onProgress) {
@@ -24,11 +32,11 @@
       request.addEventListener('load', () => {
         let result;
         try { result = JSON.parse(request.responseText); } catch (_) { result = {}; }
-        if (request.status < 200 || request.status >= 300 || result.error) reject(new Error(result.error || 'Nao foi possivel concluir. Tente novamente.'));
+        if (request.status < 200 || request.status >= 300 || result.error) reject(new Error(result.error || 'Não foi possível concluir. Tente novamente.'));
         else { onProgress(100); resolve(result); }
       });
-      request.addEventListener('error', () => reject(new Error('A conexao foi interrompida. Tente novamente.')));
-      request.addEventListener('timeout', () => reject(new Error('O envio demorou mais que o esperado. Confira sua conexao e tente novamente.')));
+      request.addEventListener('error', () => reject(new Error('A conexão foi interrompida. Tente novamente.')));
+      request.addEventListener('timeout', () => reject(new Error('O envio demorou mais que o esperado. Confira sua conexão e tente novamente.')));
       request.send(body);
     });
   }

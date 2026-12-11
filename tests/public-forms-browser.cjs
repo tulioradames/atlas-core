@@ -147,13 +147,13 @@ async function expectSuccess(page) {
     assert.equal(await page.locator('[data-form-action="copy-draft"]').isDisabled(),true);
     assert.match(await page.locator('.atlas-form-publication-status').textContent(),/Pausado/);
     await page.locator('[name="active"]').check();
-    assert.equal(await page.locator('#atlas-form-publication-label').textContent(),'Publicar formulario');
+    assert.equal(await page.locator('#atlas-form-publication-label').textContent(),'Publicar formulário');
     await page.locator('[name="label-0"]').fill('Descreva a solicitacao');
     await page.locator('[data-form-action="preview"]').click();
     assert.equal(await page.getByLabel('Descreva a solicitacao').count(),1);
     await page.locator('[data-form-action="return-editor"]').click();
     assert.equal(await page.locator('[name="label-0"]').inputValue(),'Descreva a solicitacao');
-    assert.equal(await page.locator('#atlas-form-publication-label').textContent(),'Publicar formulario');
+    assert.equal(await page.locator('#atlas-form-publication-label').textContent(),'Publicar formulário');
     assert.match(await page.locator('.atlas-form-publication-status').textContent(),/Pausado/);
     assert.equal(await page.locator('[data-form-action="copy-draft"]').isDisabled(),true);
     assert.equal((await db.query('select active from atlas_v2_public_forms where id=$1',[paused.id])).rows[0].active,false);
