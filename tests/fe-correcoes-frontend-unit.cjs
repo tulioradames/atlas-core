@@ -345,4 +345,136 @@ function build(names, deps = {}, exportName = names[names.length - 1]) {
   assert(trap.includes("dialog.closest('.atlas-v2-overlay') || dialog"), 'A armadilha precisa usar o contêiner da camada.');
 }
 
+// 11. Abrir original / Baixar: link legado do servidor de arquivos vira link
+// com validade pedido na hora (acao 'link'); falha de permissao nao cai no legado.
+{
+  const legacyId = build(['atlasFilesLegacyLinkId']);
+  assert.equal(legacyId('https://atlas.example/arquivos/f/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef'), '0123456789abcdef0123456789abcdef');
+  assert.equal(legacyId('https://atlas.example/arquivos/f/abc123/0123456789abcdef0123456789abcdef?exp=999'), '');
+  assert.equal(legacyId('https://drive.google.com/file/d/abc/view'), '');
+  assert.equal(legacyId(''), '');
+
+  async function run({ result, error, connection = { id: 'c1', appScriptUrl: 'https://atlas.example/arquivos/conector', type: 'local' }, download = false }) {
+    const opened = [];
+    const popup = { closed: false, location: { href: '' }, close() { this.closed = true; } };
+    const calls = [];
+    const toasts = [];
+    const open = build(['atlasFilesLegacyLinkId', 'openFreshOriginalLink'], {
+      viewerAttachment: () => ({ entry: { storageConnectionId: 'c1' }, context: { board: { id: 'b1' } } }),
+      storageConnection: () => connection,
+      storageForContext: () => null,
+      storageType: (value) => value?.type || 'drive',
+      runtime: { authClient: {} },
+      window: { open: (url, ...rest) => { opened.push([url, ...rest]); return url === '' ? popup : null; } },
+      callDriveConnector: async (_c, boardId, payload) => { calls.push({ boardId, ...payload }); if (error) throw new Error(error); return result; },
+      toast: (message, isError) => toasts.push([message, isError]),
+    }, 'openFreshOriginalLink');
+    const stored = 'https://atlas.example/arquivos/f/abcdef123456/0123456789abcdef0123456789abcdef';
+    await open({ getAttribute: () => stored, dataset: download ? { download: '1' } : {} });
+    return { opened, popup, calls, toasts, stored };
+  }
+  (async () => {
+    const ok = await run({ result: { success: true, url: 'https://atlas.example/arquivos/f/abcdef123456/sig?exp=1' } });
+    assert.deepEqual(ok.calls, [{ boardId: 'b1', action: 'link', fileId: 'abcdef123456' }]);
+    assert.equal(ok.popup.location.href, 'https://atlas.example/arquivos/f/abcdef123456/sig?exp=1');
+    const dl = await run({ result: { success: true, url: 'https://atlas.example/arquivos/f/abcdef123456/sig?exp=1' }, download: true });
+    assert.equal(dl.popup.location.href, 'https://atlas.example/arquivos/f/abcdef123456/sig?exp=1&baixar=1');
+    const antigo = await run({ error: 'Acao desconhecida: link' });
+    assert.equal(antigo.popup.location.href, antigo.stored, 'servico sem a acao link: usa o link gravado');
+    const negado = await run({ error: 'Seu usuario nao possui permissao sobre este arquivo.' });
+    assert.equal(negado.popup.closed, true);
+    assert.equal(negado.popup.location.href, '', 'sem permissao nao cai no link legado');
+    assert.equal(negado.toasts.length, 1);
+    const drive = await run({ connection: { id: 'c1', appScriptUrl: 'https://script.google.com/x', type: 'drive' } });
+    assert.equal(drive.calls.length, 0);
+    assert.equal(drive.opened[0][0], drive.stored);
+  })().catch((error) => { console.error(error); process.exit(1); });
+  assert(/data-action="viewer-open-original"/.test(app), 'Abrir original sem pedido de link com validade.');
+  assert(/'viewer-open-original': \(\) => \{ event\.preventDefault\(\); void openFreshOriginalLink\(target\); \}/.test(app));
+}
+
+// 12. Tela antiga "Redefinir acesso" (senha trocada com sessao comum, que a API
+// recusa) saiu: ?recovery=1 e PASSWORD_RECOVERY levam ao fluxo por codigo.
+{
+  assert(!app.includes('atlas-v2-auth-reset-form') && !/function submitAuthReset\(/.test(app), 'Tela antiga de redefinição ainda existe.');
+  assert(!app.includes("renderAuth('reset-password'"), 'Ainda há caminho para a tela antiga de redefinição.');
+  assert(/event === 'PASSWORD_RECOVERY'\) \{\s*renderAuth\('forgot', LEGACY_RECOVERY_MESSAGE\)/.test(app));
+  assert(/get\('recovery'\) === '1'\) \{[\s\S]{0,400}renderAuth\('forgot', LEGACY_RECOVERY_MESSAGE\)/.test(app));
+}
+
+// 13. Miniaturas, imagem do visualizador e PDF: link com validade pedido em
+// lote (acao 'links'), cache ate perto de vencer, novo pedido se falhar e
+// link gravado so com conector antigo.
+{
+  const legacy = (id) => `https://atlas.example/arquivos/f/${id}/0123456789abcdef0123456789abcdef`;
+  class FakeImage {
+    constructor() { this.dataset = {}; this.attrs = {}; this.isConnected = true; this.classList = { add: (c) => { this.broken = c; } }; }
+    setAttribute(name, value) { this.attrs[name] = value; }
+    getAttribute(name) { return this.attrs[name]; }
+    closest() { return null; }
+  }
+  const calls = [];
+  let timer = null;
+  let reply = (fileIds) => ({ success: true, links: Object.fromEntries(fileIds.filter((id) => id !== 'semacesso1').map((id) => [id, { url: `https://atlas.example/arquivos/f/${id}/sig?exp=9`, expiresAt: new Date(Date.now() + 3600e3).toISOString() }])) });
+  const runtime = { authClient: {}, remoteMode: true, freshFileLinks: new Map(), freshFileLinkQueue: new Map(), freshFileLinkTimer: null };
+  const deps = {
+    runtime,
+    FRESH_LINK_PLACEHOLDER: 'data:placeholder', FRESH_LINK_MARGIN_MS: 5 * 60 * 1000, FRESH_LINK_BATCH: 2,
+    HTMLImageElement: FakeImage,
+    storageConnection: () => ({ id: 'c1', appScriptUrl: 'https://atlas.example/arquivos/conector', type: 'local' }),
+    storageForContext: () => null,
+    storageType: (c) => c.type,
+    findBoard: () => ({ board: { id: 'b1' } }),
+    attr: (v) => String(v),
+    setTimeout: (fn) => { timer = fn; return 1; },
+    console: { warn() {} },
+    callDriveConnector: async (_c, boardId, payload) => { calls.push({ boardId, ...payload }); return reply(payload.fileIds); },
+  };
+  const api = build(['isUsableDriveFileId', 'driveFileId', 'imageUrlCandidates', 'atlasFilesLegacyLinkId', 'freshLinkConnection', 'cachedFreshFileLink',
+    'freshFileLinkSource', 'imageElementAttributes', 'applyFreshFileLink', 'requestFreshFileLinks', 'flushFreshFileLinkQueue',
+    'freshFileLinkUnavailable', 'queueFreshFileLink', 'retryFreshFileLink'], deps,
+    '{ imageElementAttributes, queueFreshFileLink, retryFreshFileLink, flushFreshFileLinkQueue }');
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  (async () => {
+    const source = api.imageElementAttributes({ thumbnailUrl: legacy('aaaaaa111111'), url: legacy('aaaaaa111111'), storageConnectionId: 'c1' }, 480);
+    assert.equal(source.src, 'data:placeholder', 'link legado nao vai para o src');
+    assert.match(source.attrs, /data-atlas-file-link="aaaaaa111111"/);
+    assert(!source.fallbacks.includes('/arquivos/f/'), 'link legado nao fica nos fallbacks');
+    const drive = api.imageElementAttributes({ thumbnailUrl: 'https://exemplo.test/foto.png' }, 480);
+    assert.equal(drive.attrs, '');
+
+    const elements = ['aaaaaa111111', 'bbbbbb222222', 'cccccc333333', 'semacesso1'].map((id) => {
+      const element = new FakeImage(); element.dataset.atlasFileLink = id; element.dataset.atlasFileConnection = 'c1'; element.dataset.atlasFileLegacy = legacy(id); return element;
+    });
+    const twin = new FakeImage(); Object.assign(twin.dataset, elements[0].dataset);
+    [...elements, twin].forEach((element) => api.queueFreshFileLink(element));
+    assert.equal(calls.length, 0, 'pedido agrupado, nao um por imagem');
+    timer(); await tick(); await tick();
+    assert.equal(calls.length, 2, 'lote de 2 (FRESH_LINK_BATCH) para 4 arquivos distintos');
+    assert.deepEqual(calls.flatMap((call) => call.fileIds).sort(), ['aaaaaa111111', 'bbbbbb222222', 'cccccc333333', 'semacesso1']);
+    assert(calls.every((call) => call.action === 'links' && call.boardId === 'b1'));
+    assert.match(elements[0].attrs.src, /exp=9$/);
+    assert.equal(twin.attrs.src, elements[0].attrs.src, 'mesmo arquivo, um pedido');
+    assert.equal(elements[3].dataset.atlasFileLinkState, 'falhou');
+    assert.equal(elements[3].attrs.src, undefined, 'sem acesso nao cai no link legado');
+
+    const again = api.imageElementAttributes({ thumbnailUrl: legacy('aaaaaa111111'), storageConnectionId: 'c1' }, 480);
+    assert.match(again.src, /exp=9$/, 'cache reaproveitado');
+    assert(api.retryFreshFileLink(elements[0]), 'link vencido pede de novo');
+    assert(!api.retryFreshFileLink(elements[0]), 'so uma nova tentativa');
+    timer(); await tick(); await tick();
+    assert.equal(calls.length, 3);
+
+    reply = () => { throw new Error('Acao desconhecida: links'); };
+    deps.callDriveConnector = async () => reply();
+    const old = new FakeImage(); Object.assign(old.dataset, { atlasFileLink: 'dddddd444444', atlasFileConnection: 'c1', atlasFileLegacy: legacy('dddddd444444') });
+    api.queueFreshFileLink(old); timer(); await tick(); await tick();
+    assert.equal(old.attrs.src, legacy('dddddd444444'), 'conector antigo: link gravado');
+    assert.equal(old.dataset.atlasFileLinkState, 'legado');
+    console.log('PASS links com validade no navegador: lote, cache, nova tentativa e conector antigo');
+  })().catch((error) => { console.error(error); process.exit(1); });
+  assert(/watchFreshFileLinks\(\);/.test(app) && /if \(retryFreshFileLink\(image\)\) return;/.test(app));
+  assert(/mimeType !== 'application\/pdf' \? null : freshFileLinkSource\(previewUrl/.test(app), 'PDF do visualizador sem link com validade.');
+}
+
 console.log('PASS correções de frontend: anexos em cópias, sync pendente, importação, fórmulas, calendário, confirmações e service worker');

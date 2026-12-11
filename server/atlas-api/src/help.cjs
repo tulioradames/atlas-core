@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const { readJson, sendJson } = require('./security.cjs');
+const { createRateLimiter } = require('./rate-limit.cjs');
 const corpus = require('./help-docs.json');
 const normalize = value => String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const stops = new Set('como para quero posso onde qual quais uma uns das dos que com meu minha fazer pelo pela esta isso pode voce atlas'.split(' '));
@@ -25,8 +26,11 @@ function createHelp(database, config, dependencies = {}) {
   const fetcher = dependencies.fetch || fetch;
   const readKey = dependencies.readKey || (() => config.help?.keyFile ? fs.readFile(config.help.keyFile, 'utf8') : Promise.resolve(''));
   const now = dependencies.now || Date.now;
-  const users = new Map();
-  let minute = 0, minuteCount = 0, day = '', dayCount = 0, pending = 0, cooldown = 0;
+  // Limites (inalterados): 2 perguntas por usuario em 60 s a partir da primeira,
+  // 3 por minuto-calendario e 100 por dia (UTC) no total, 2 em andamento.
+  // Minuto e dia entram na chave para a janela seguir o calendario.
+  const limiter = dependencies.limiter || createRateLimiter({ maxEntries: 10000, now });
+  let pending = 0, cooldown = 0;
   async function handle(req, res, session) {
     await database.transaction(async client => {
       const result = await client.query('select public.atlas_v2_is_active_user() as active');
@@ -42,12 +46,14 @@ function createHelp(database, config, dependencies = {}) {
     try { key = (await readKey()).trim(); } catch { throw problem('Assistente aguardando configuracao segura da chave de IA.', 503); }
     if (!/^gsk_[A-Za-z0-9_-]{20,200}$/.test(key)) throw problem('Assistente aguardando configuracao segura da chave de IA.', 503);
     const time = now(), currentMinute = Math.floor(time / 60000), currentDay = new Date(time).toISOString().slice(0, 10);
-    if (currentMinute !== minute) { minute = currentMinute; minuteCount = 0; }
-    if (currentDay !== day) { day = currentDay; dayCount = 0; }
-    for (const [id, record] of users) if (record.until <= time) users.delete(id);
-    const user = users.get(session.user.id) || { until: time + 60000, count: 0 };
-    if (cooldown > time || pending >= 2 || minuteCount >= 3 || dayCount >= 100 || user.count >= 2) throw problem('Limite gratuito de perguntas atingido. Aguarde e tente novamente mais tarde.', 429);
-    users.set(session.user.id, { ...user, count: user.count + 1 }); minuteCount++; dayCount++; pending++;
+    const limits = [
+      [`ajuda:usuario:${session.user.id}`, 2, 60000],
+      [`ajuda:minuto:${currentMinute}`, 3, 60000],
+      [`ajuda:dia:${currentDay}`, 100, 86400000],
+    ];
+    // Confere todos antes de contar: pergunta recusada nao gasta cota de ninguem.
+    if (cooldown > time || pending >= 2 || !limits.every(([limitKey, maximum]) => limiter.allows(limitKey, maximum))) throw problem('Limite gratuito de perguntas atingido. Aguarde e tente novamente mais tarde.', 429);
+    limits.forEach(([limitKey, maximum, windowMs]) => limiter.hit(limitKey, maximum, windowMs)); pending++;
     try {
       const docs = retrieve([body.question, ...history.filter(entry => entry.role === 'user').map(entry => entry.content)].join(' '));
       const context = docs.map(entry => `${entry.title}: ${entry.text.slice(0, 2000)}`).join('\n\n');

@@ -27,10 +27,21 @@ insert into public.atlas_v2_columns(id,board_id,nome,tipo) values
 insert into public.atlas_v2_items(id,board_id,group_id,nome,ordem) values
   ('60000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000001','Liberado',0),
   ('60000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000001','Restrito',1);
--- A BASELINE ainda carrega atlas_v2_access_rules_single_scope_check, que so
--- aceita area/modulo/quadro e impede regra por setor/coluna/elemento. Para
--- exercitar o filtro, ela sai so dentro desta transacao.
-alter table public.atlas_v2_access_rules drop constraint if exists atlas_v2_access_rules_single_scope_check;
+-- 12: a BASELINE (producao) traz atlas_v2_access_rules_single_scope_check,
+-- que so aceitava area/modulo/quadro; a 011 a remove. Regras por setor,
+-- coluna e elemento precisam entrar sem nenhum ajuste aqui.
+insert into public.atlas_v2_access_rules(user_id,group_id,nivel) values
+  ('00000000-0000-0000-0000-0000000000b1','40000000-0000-0000-0000-000000000001','viewer');
+do $$
+begin
+  begin
+    insert into public.atlas_v2_access_rules(user_id,board_id,item_id,nivel) values
+      ('00000000-0000-0000-0000-0000000000b1','30000000-0000-0000-0000-000000000001',
+       '60000000-0000-0000-0000-000000000001','viewer');
+    raise exception 'FALHA 12: regra com dois escopos aceita';
+  exception when check_violation then null;
+  end;
+end $$;
 insert into public.atlas_v2_access_rules(user_id,column_id,nivel) values
   ('00000000-0000-0000-0000-0000000000b2','50000000-0000-0000-0000-000000000002','blocked');
 insert into public.atlas_v2_access_rules(user_id,item_id,nivel) values
@@ -105,6 +116,26 @@ begin
   if (v->>'cursor')::bigint < (select max(id) from public.atlas_v2_change_log) then
     raise exception 'FALHA 2: cursor nao avancou sobre linhas filtradas';
   end if;
+end $$;
+
+-- 2b. Coluna apagada: o DELETE em cascata dos valores chega a quem ve o
+--     quadro (mesmo com a coluna bloqueada antes), sem o conteudo antigo.
+select set_config('atlas.user_id','00000000-0000-0000-0000-0000000000a1',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}',true);
+truncate feed_cursor;
+insert into feed_cursor select coalesce(max(id),0) from public.atlas_v2_change_log;
+delete from public.atlas_v2_columns where id = '50000000-0000-0000-0000-000000000002';
+select set_config('atlas.user_id','00000000-0000-0000-0000-0000000000b2',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-0000000000b2","role":"authenticated"}',true);
+do $$
+declare v jsonb; v_entry jsonb;
+begin
+  v := public.atlas_v2_get_changes_since((select id from feed_cursor), 500);
+  select e into v_entry from jsonb_array_elements(v->'changes') e
+   where e->>'table' = 'atlas_v2_item_values' and e->>'eventType' = 'DELETE'
+     and e->'old'->>'column_id' = '50000000-0000-0000-0000-000000000002';
+  if v_entry is null then raise exception 'FALHA 2b: DELETE do valor da coluna apagada nao chegou: %', v; end if;
+  if v::text like '%segredo-coluna%' then raise exception 'FALHA 2b: conteudo da coluna apagada vazou'; end if;
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -226,6 +257,49 @@ begin
 end $$;
 reset role;
 rollback to savepoint s_dm;
+
+-- ---------------------------------------------------------------------------
+-- 13. Raiz da conexao so sai para quem a acao foi liberada.
+-- ---------------------------------------------------------------------------
+select set_config('atlas.user_id','00000000-0000-0000-0000-0000000000a1',true);
+savepoint s_raiz;
+set local role atlas_app_user;
+do $$
+declare v_conexao uuid;
+begin
+  select id into v_conexao from public.atlas_v2_storage_connections where centralizado;
+  if v_conexao is null then raise exception 'FALHA 13: montagem sem conexao central'; end if;
+  if public.atlas_v2_storage_connection_root('30000000-0000-0000-0000-000000000001', v_conexao, 'upload') is distinct from 'x' then
+    raise exception 'FALHA 13: Root nao recebeu a raiz da conexao central';
+  end if;
+  if public.atlas_v2_storage_connection_root('30000000-0000-0000-0000-000000000001', gen_random_uuid(), 'upload') is not null then
+    raise exception 'FALHA 13: conexao inexistente devolveu raiz';
+  end if;
+  perform set_config('atlas.user_id','00000000-0000-0000-0000-0000000000b1',true);
+  if public.atlas_v2_storage_connection_root('30000000-0000-0000-0000-000000000001', v_conexao, 'upload') is not null then
+    raise exception 'FALHA 13: visao sem edicao recebeu raiz para envio';
+  end if;
+end $$;
+reset role;
+rollback to savepoint s_raiz;
+
+-- ---------------------------------------------------------------------------
+-- 7b. Papel de login herdeiro de atlas_app_user (servico de formularios)
+--     recebe as funcoes diretamente; atlas_app_user nao.
+-- ---------------------------------------------------------------------------
+do $$
+begin
+  if not has_function_privilege('atlas_forms_login', 'public.atlas_v2_submit_public_form(text,uuid,jsonb,jsonb)', 'execute') then
+    raise exception 'FALHA 7b: login herdeiro de atlas_app_user perdeu o envio do formulario';
+  end if;
+  if not exists (select 1 from information_schema.routine_privileges
+                 where grantee = 'atlas_forms_login' and routine_name = 'atlas_v2_public_form_definition') then
+    raise exception 'FALHA 7b: concessao nao foi direta';
+  end if;
+  if has_function_privilege('atlas_app_user', 'public.atlas_v2_public_form_definition(text)', 'execute') then
+    raise exception 'FALHA 7b: atlas_app_user ainda executa a definicao do formulario';
+  end if;
+end $$;
 
 select 'CONFERENCIAS 011 OK' as resultado;
 rollback;

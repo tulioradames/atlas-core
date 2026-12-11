@@ -25,6 +25,10 @@
 --      atlas_app_user.
 --   9. Participantes de conversa privada nao podem ser trocados.
 --  10. Formulario publico respeita regras por elemento do publicador.
+--  12. Sai a CHECK antiga atlas_v2_access_rules_single_scope_check, que
+--      recusava regra de acesso por setor/coluna/elemento em producao.
+--  13. atlas_v2_storage_connection_root: a API informa ao servico de arquivos
+--      a pasta da conexao autorizada (antes vinha do navegador).
 -- (4 e 8 foram corrigidos no proprio 001_contas_sessoes_atlas.sql.)
 
 begin;
@@ -262,9 +266,18 @@ begin
   if p_table in ('atlas_v2_item_values', 'atlas_v2_attachments', 'atlas_v2_item_messages') then
     -- Mesma regra das policies de SELECT: coluna visivel (valores e anexos)
     -- E elemento visivel no escopo atual dele.
-    if p_table <> 'atlas_v2_item_messages'
-       and not coalesce(public.atlas_v2_can_column(nullif(p_row->>'column_id','')::uuid, 'view'), false) then
-      return false;
+    -- Coluna ja apagada (so acontece no lado antigo de um DELETE em cascata):
+    -- nao ha regra de coluna para consultar, e o cliente precisa remover o
+    -- valor que tinha. Vale quem ve o quadro.
+    if p_table <> 'atlas_v2_item_messages' then
+      v_id := nullif(p_row->>'column_id','')::uuid;
+      if v_id is not null and not exists (select 1 from public.atlas_v2_columns c where c.id = v_id) then
+        if not coalesce(public.atlas_v2_can_view_board(p_board), false) then
+          return false;
+        end if;
+      elsif not coalesce(public.atlas_v2_can_column(v_id, 'view'), false) then
+        return false;
+      end if;
     end if;
     v_item := nullif(p_row->>'item_id','')::uuid;
     if v_item is null then
@@ -364,7 +377,17 @@ begin
         else j.event_type
       end as event_type,
       case when j.board_id is null or j.new_ok then j.row_new end as row_new,
-      case when j.board_id is null or j.old_ok then j.row_old end as row_old
+      case
+        when j.board_id is not null and j.old_ok
+             and j.table_name in ('atlas_v2_item_values', 'atlas_v2_attachments')
+             and not exists (select 1 from public.atlas_v2_columns c
+                             where c.id = nullif(j.row_old->>'column_id','')::uuid)
+          -- Coluna apagada: o cliente so precisa saber O QUE remover. O
+          -- conteudo antigo nao sai (a regra da coluna nao pode mais ser lida).
+          then jsonb_build_object('id', j.row_old->'id', 'item_id', j.row_old->'item_id',
+                                  'column_id', j.row_old->'column_id')
+        when j.board_id is null or j.old_ok then j.row_old
+      end as row_old
     from judged j
     where j.board_id is null or j.new_ok or j.old_ok
   )
@@ -860,16 +883,34 @@ end $$;
 --   * Nenhum codigo le atlas_v2_form_images ou o backup direto: as funcoes
 --     acima sao SECURITY DEFINER.
 --
--- O papel de login do servico de formularios nao esta no repositorio. Se for
--- atlas_api, ele so executava estas funcoes POR HERANCA de atlas_app_user;
--- por isso elas sao concedidas a atlas_api diretamente (alem de
--- service_role). A API nunca as chama sem "set role", e sob atlas_app_user a
--- concessao de atlas_api nao vale.
+-- O papel de login do servico de formularios (ATLAS_FORMS_DATABASE_URL) nao
+-- esta no repositorio. Qualquer papel de LOGIN que herde de atlas_app_user
+-- (direta ou indiretamente, ex.: atlas_api) so executava estas funcoes POR
+-- HERANCA; tirar de atlas_app_user o deixaria sem elas. Por isso cada um
+-- desses papeis recebe a concessao DIRETAMENTE (alem de service_role e
+-- atlas_api, se existirem), e so depois atlas_app_user perde a sua. A API nunca
+-- as chama sem "set role", e sob atlas_app_user a concessao direta nao vale.
+-- Papel de login criado DEPOIS desta migracao precisa de
+--   grant execute on function <funcao> to <papel>;
+-- (lista acima) se for usado pelo servico de formularios.
 do $$
 declare
   v_alvo text;
   v_papel text;
+  v_papeis text[];
 begin
+  with recursive membros(roleid) as (
+    select m.member from pg_auth_members m
+     where m.roleid = (select oid from pg_roles where rolname = 'atlas_app_user')
+    union
+    select m.member from pg_auth_members m join membros on m.roleid = membros.roleid
+  )
+  select coalesce(array_agg(distinct r.rolname order by r.rolname), array[]::text[]) into v_papeis
+    from pg_roles r
+   where (r.oid in (select roleid from membros) and r.rolcanlogin)
+      or r.rolname in ('service_role', 'atlas_api');
+  raise notice 'funcoes de formulario concedidas diretamente a: %', array_to_string(v_papeis, ', ');
+
   foreach v_alvo in array array[
     'public.atlas_v2_public_form_definition(text)',
     'public.atlas_v2_submit_public_form(text,uuid,jsonb,jsonb)',
@@ -883,12 +924,10 @@ begin
       raise notice 'funcao % nao existe - pulando.', v_alvo;
       continue;
     end if;
-    execute format('revoke all on function %s from public, atlas_app_user', v_alvo);
-    foreach v_papel in array array['service_role', 'atlas_api'] loop
-      if exists (select 1 from pg_roles where rolname = v_papel) then
-        execute format('grant execute on function %s to %I', v_alvo, v_papel);
-      end if;
+    foreach v_papel in array v_papeis loop
+      execute format('grant execute on function %s to %I', v_alvo, v_papel);
     end loop;
+    execute format('revoke all on function %s from public, atlas_app_user', v_alvo);
   end loop;
 
   foreach v_alvo in array array['public.atlas_v2_form_images', 'public.atlas_v2_backup_options_v243'] loop
@@ -951,12 +990,70 @@ create trigger atlas_direct_conversations_guard_tg
   for each row execute function public.atlas_direct_conversations_guard();
 
 -- =============================================================================
+-- 12. Regra de acesso por setor/coluna/elemento aceita pelo banco
+-- =============================================================================
+-- A criacao original da tabela deixou a CHECK automatica
+-- atlas_v2_access_rules_single_scope_check (exatamente uma de area/modulo/
+-- quadro). A ATLAS_V2_3_0_ACESSO_POR_OBRA.sql criou a regra nova
+-- atlas_v2_access_rules_single_scope (exatamente uma das seis) mas so removeu
+-- a antiga se ela usasse num_nonnulls, o que nao era o caso: em producao as
+-- duas coexistem e toda regra por setor, coluna ou elemento e recusada.
+-- So sai a antiga se a nova estiver no lugar (senao a tabela ficaria sem
+-- restricao de escopo).
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.atlas_v2_access_rules'::regclass
+      and conname = 'atlas_v2_access_rules_single_scope'
+      and pg_get_constraintdef(oid) ilike '%num_nonnulls%item_id%'
+  ) then
+    raise exception 'atlas_v2_access_rules_single_scope ausente: aplique ATLAS_V2_3_0_ACESSO_POR_OBRA.sql antes.';
+  end if;
+end $$;
+
+alter table public.atlas_v2_access_rules
+  drop constraint if exists atlas_v2_access_rules_single_scope_check;
+
+-- =============================================================================
+-- 13. Raiz da conexao confirmada pelo banco para o servico de arquivos
+-- =============================================================================
+-- O servico de arquivos gravava e conferia a "raiz do setor" a partir do
+-- rootFolderId que o NAVEGADOR mandava. Agora a API devolve, junto com a
+-- autorizacao, a pasta registrada na conexao - e so quando a mesma
+-- atlas_v2_can_storage_action ja liberou a acao. Nada novo e decidido aqui.
+create or replace function public.atlas_v2_storage_connection_root(
+  p_board_id uuid default null, p_connection_id uuid default null, p_action text default 'upload'
+) returns text language plpgsql stable security definer
+set search_path = public, pg_temp as $$
+begin
+  if p_connection_id is null
+     or not coalesce(public.atlas_v2_can_storage_action(p_board_id, p_connection_id, p_action), false) then
+    return null;
+  end if;
+  return (select nullif(c.folder_id, '') from public.atlas_v2_storage_connections c where c.id = p_connection_id);
+end $$;
+
+revoke all on function public.atlas_v2_storage_connection_root(uuid,uuid,text) from public;
+grant execute on function public.atlas_v2_storage_connection_root(uuid,uuid,text) to atlas_app_user;
+
+-- =============================================================================
 -- 11. Conferencias: se algo nao ficou como deveria, a transacao inteira cai
 -- =============================================================================
 do $$
 declare
   v_sobrou text;
 begin
+  -- 12: so a regra de escopo das seis colunas.
+  if not exists (select 1 from pg_constraint
+                 where conrelid = 'public.atlas_v2_access_rules'::regclass
+                   and conname = 'atlas_v2_access_rules_single_scope')
+     or exists (select 1 from pg_constraint
+                where conrelid = 'public.atlas_v2_access_rules'::regclass
+                  and conname = 'atlas_v2_access_rules_single_scope_check') then
+    raise exception 'Escopo de atlas_v2_access_rules ainda recusa setor/coluna/elemento.';
+  end if;
+
   -- 1a: nenhuma funcao de permissao devolve true incondicional a quem ve tudo.
   select string_agg(p.proname, ', ') into v_sobrou
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -1026,6 +1123,13 @@ begin
     raise exception 'atlas_app_user perdeu atlas_v2_delete_form_images, usada pela API.';
   end if;
 
+  -- 13: raiz da conexao disponivel so pelo caminho autorizado.
+  if to_regprocedure('public.atlas_v2_storage_connection_root(uuid,uuid,text)') is null
+     or pg_get_functiondef('public.atlas_v2_storage_connection_root(uuid,uuid,text)'::regprocedure)
+        !~ 'atlas_v2_can_storage_action' then
+    raise exception 'atlas_v2_storage_connection_root ausente ou sem autorizacao.';
+  end if;
+
   -- 9: gatilho no lugar.
   if not exists (select 1 from pg_trigger where tgname = 'atlas_direct_conversations_guard_tg'
                  and tgrelid = 'public.atlas_direct_conversations'::regclass) then
@@ -1038,7 +1142,7 @@ values (
   '011_correcoes_revisao_2026_12.sql',
   coalesce(nullif(current_setting('atlas.environment', true), ''), 'desconhecido'),
   null,
-  'Revisao 2026-12: visao sem poder em grupo/modulo/area e na escrita; feed filtrado por coluna/elemento; formulario com contexto e regras do publicador; perfil sem e-mail vazio; cadastro sem confirmacao ficticia; objetos de servico fora de atlas_app_user; participantes de conversa imutaveis.'
+  'Revisao 2026-12: visao sem poder em grupo/modulo/area e na escrita; feed filtrado por coluna/elemento; formulario com contexto e regras do publicador; perfil sem e-mail vazio; cadastro sem confirmacao ficticia; objetos de servico fora de atlas_app_user; participantes de conversa imutaveis; regra de acesso por setor/coluna/elemento aceita; raiz da conexao confirmada pelo banco.'
 )
 on conflict (filename, environment) do update
   set applied_at = now(), notes = excluded.notes;

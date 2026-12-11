@@ -222,6 +222,27 @@ O script `deploy-cloudflare.ps1` publica em `SEU-WORKER-HOMOLOG` por padrão e v
 se `API_URL` pertence à homologação. Produção só é aceita com o parâmetro de
 confirmação explícito documentado no próprio script.
 
+### Variáveis de ambiente do servidor
+
+Modelos em `server/atlas-api/.env.example`, `server/atlas-files/.env.example` e
+`server-forms/.env.example`. Pontos que quebram o uso se ficarem de fora:
+
+- `ATLAS_PROXY_SECRET` (API, formulários **e** segredo do Worker com o mesmo
+  nome): o Worker repassa o IP real do navegador em `X-Atlas-Client-IP`, aceito
+  só com esse segredo. Sem ele, atrás do Worker todos chegam com o mesmo IP e o
+  limite de login/recuperação vale para a empresa inteira. O deploy preserva os
+  segredos do Worker (`keep_bindings`).
+- `ATLAS_TRUSTED_PROXIES` (API) e `ATLAS_FORMS_TRUSTED_PROXIES` (formulários):
+  IPs de proxy cujo `CF-Connecting-IP`/`X-Forwarded-For` valem. Sem segredo e
+  sem lista, os serviços avisam no log e usam o `X-Forwarded-For` anexado por
+  proxy de rede privada (aproximado). `ATLAS_FORMS_TRUST_PROXY=1` é legado:
+  confia em qualquer proxy de rede privada.
+- `ATLAS_ORIGENS` (arquivos): origens que podem chamar o conector; vazio usa
+  `ATLAS_ALLOWED_ORIGINS`. Sem nenhum dos dois, envio/prévia/lixeira de anexos
+  falham no navegador.
+- `ATLAS_LINK_LEGADO` (arquivos): `1` por padrão. Desligar (`0`) só depois que
+  todos os navegadores usarem a versão que pede links com validade.
+
 ## Direitos de uso
 
 Copyright (c) 2026 Túlio Radamés. Todos os direitos reservados.

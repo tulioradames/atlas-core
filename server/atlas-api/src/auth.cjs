@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const { createMailer } = require('./mailer.cjs');
-const { createRateLimiter, clientAddress } = require('./rate-limit.cjs');
+const { createRateLimiter, clientAddress, clientAddressOptions } = require('./rate-limit.cjs');
 const {
   sha256,
   hmac,
@@ -43,12 +43,15 @@ function createAuth(database, config, dependencies = {}) {
   const maxAgeSeconds = config.sessionDays * 24 * 60 * 60;
   const mailer = dependencies.mailer || createMailer(config);
   const limiter = dependencies.limiter || createRateLimiter({ maxEntries: 10000 });
-  const trustedProxies = config.trustedProxies || new Set();
   const logger = dependencies.logger || console;
+  const addressOptions = clientAddressOptions({
+    trustedProxies: config.trustedProxies || new Set(),
+    proxySecret: config.proxySecret,
+  }, { warn: (...args) => (logger.warn || console.warn)(...args) });
   let dummyHash = null;
 
   function addressOf(req) {
-    return clientAddress(req, trustedProxies);
+    return clientAddress(req, addressOptions);
   }
 
   // Limite por IP e, quando informado, tambem por conta/e-mail: trocar de IP
@@ -60,6 +63,22 @@ function createAuth(database, config, dependencies = {}) {
       ? limiter.hit(`conta:${sha256(String(subject).toLowerCase()).slice(0, 20)}:${action}`, subjectMaximum, windowMs)
       : true;
     if (!ipAllowed || !subjectAllowed) throw authError('Muitas tentativas. Aguarde alguns minutos.', 429);
+  }
+
+  // Falhas por conta: contar TODA tentativa deixava qualquer pessoa travar a
+  // conta de outra (inclusive Root) com poucas requisicoes. Agora so a falha
+  // (senha ou codigo errado) conta; o teto geral por conta, mais alto, fica
+  // em enforceRate.
+  function failureKey(action, subject) {
+    return `conta:${sha256(String(subject).toLowerCase()).slice(0, 20)}:${action}:falhas`;
+  }
+  function checkFailures(action, subject, maximum) {
+    if (subject && !limiter.allows(failureKey(action, subject), maximum)) {
+      throw authError('Muitas tentativas. Aguarde alguns minutos.', 429);
+    }
+  }
+  function recordFailure(action, subject, maximum, windowMs) {
+    if (subject) limiter.hit(failureKey(action, subject), maximum, windowMs);
   }
 
   // Hash descartavel usado quando a conta nao existe, para que o tempo de
@@ -182,7 +201,8 @@ function createAuth(database, config, dependencies = {}) {
   async function login(req, res) {
     const body = await readJson(req, 64 * 1024);
     const email = normalizeEmail(body.email);
-    enforceRate(req, 'login', 12, 15 * 60 * 1000, email, 10);
+    enforceRate(req, 'login', 12, 15 * 60 * 1000, email, 60);
+    checkFailures('login', email, 10);
     const password = String(body.password || '');
     if (!email || password.length < 8) throw authError('E-mail ou senha incorretos.', 401);
     const result = await database.pool.query(
@@ -195,6 +215,7 @@ function createAuth(database, config, dependencies = {}) {
     const hash = account?.password_hash || await placeholderHash();
     const matches = await bcrypt.compare(password, hash);
     const valid = Boolean(account?.password_hash) && matches;
+    if (!valid) recordFailure('login', email, 10, 15 * 60 * 1000);
     if (!valid || account.status === 'blocked') {
       throw authError('E-mail ou senha incorretos.', 401);
     }
@@ -247,7 +268,7 @@ function createAuth(database, config, dependencies = {}) {
   async function requestRecovery(req, res) {
     const body = await readJson(req, 32 * 1024);
     const email = normalizeEmail(body.email);
-    enforceRate(req, 'recovery', 5, 60 * 60 * 1000, email, 3);
+    enforceRate(req, 'recovery', 5, 60 * 60 * 1000);
     if (mailer.enabled === false) {
       throw Object.assign(new Error('O servidor de e-mail do Atlas ainda nao esta configurado.'), {
         status: 503,
@@ -256,14 +277,18 @@ function createAuth(database, config, dependencies = {}) {
     }
     const accountResult = await database.pool.query('select id, email from public.atlas_accounts where lower(email) = $1 limit 1', [email]);
     const account = accountResult.rows[0];
-    if (account) void sendRecoveryCode(account);
+    // Limite por e-mail (3/h) descarta o envio em silencio: a resposta segue
+    // identica, para nao revelar a conta nem virar erro para quem pediu.
+    const withinEmailLimit = email ? limiter.hit(`conta:${sha256(email).slice(0, 20)}:recovery`, 3, 60 * 60 * 1000) : false;
+    if (account && withinEmailLimit) void sendRecoveryCode(account);
     sendJson(res, 200, { data: {}, error: null });
   }
 
   async function verifyOtp(req, res) {
     const body = await readJson(req, 32 * 1024);
     const email = normalizeEmail(body.email);
-    enforceRate(req, 'verify', 12, 15 * 60 * 1000, email, 12);
+    enforceRate(req, 'verify', 12, 15 * 60 * 1000, email, 40);
+    checkFailures('verify', email, 12);
     const purpose = String(body.type || '');
     if (!['recovery', 'email_change'].includes(purpose)) throw authError('Tipo de código inválido.');
     const result = await database.transaction(async (client) => {
@@ -304,6 +329,7 @@ function createAuth(database, config, dependencies = {}) {
       }
       return {};
     });
+    if (result.invalid) recordFailure('verify', email, 12, 15 * 60 * 1000);
     if (result.invalid) throw authError('Código incorreto ou vencido.', 400);
     sendJson(res, 200, { data: result.session ? { session: sessionPayload(result.session, result.account), user: publicUser(result.account) } : {}, error: null }, result.session ? {
       'Set-Cookie': sessionCookie(result.session.token, maxAgeSeconds),
