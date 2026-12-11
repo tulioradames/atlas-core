@@ -74,3 +74,23 @@ test('a API cobre todas as tabelas operacionais usadas pelo aplicativo', () => {
   ];
   expected.forEach((table) => assert.ok(ALLOWED_TABLES.has(table), `tabela ausente: ${table}`));
 });
+
+test('limite e deslocamento invalidos sao recusados ou limitados', () => {
+  const { limitClause } = require('../src/data.cjs');
+  assert.throws(() => limitClause({ limit: 'abc' }, []), { status: 400 });
+  assert.throws(() => limitClause({ offset: -1 }, []), { status: 400 });
+  const values = [];
+  limitClause({ limit: 5000, offset: 2.7 }, values);
+  assert.deepEqual(values, [1000, 2]);
+  const defaults = [];
+  limitClause({}, defaults);
+  assert.deepEqual(defaults, [1000]);
+});
+
+test('contagem exata de resultado vazio devolve zero', async () => {
+  const { createDataApi } = require('../src/data.cjs');
+  const client = { async query(sql) { return sql.includes('count(*)::bigint') ? { rows: [{ total: '0' }] } : { rows: [] }; } };
+  const api = createDataApi({ transaction: async (callback) => callback(client), pool: { query: async () => ({ rows: [] }) } });
+  const result = await api.query('u', { table: 'atlas_profiles', select: 'id', head: true, count: 'exact', limit: 1 });
+  assert.equal(result.count, 0);
+});
