@@ -4828,20 +4828,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       </section>`;
     }
 
-    if (mode === 'reset-password') {
-      return `<section class="atlas-v2-auth-panel">
-        <span class="atlas-v2-auth-kicker">NOVA SENHA</span>
-        <h2>Redefinir acesso</h2>
-        <p>Escolha uma nova senha para continuar no Atlas.</p>
-        ${authNotice(message, message ? 'error' : 'info')}
-        <form id="atlas-v2-auth-reset-form" class="atlas-v2-auth-form">
-          ${authPasswordField('password', 'Nova senha', 'new-password')}
-          ${authPasswordField('passwordConfirm', 'Confirmar nova senha', 'new-password', 'Repita a nova senha')}
-          <button class="atlas-v2-auth-primary" type="submit"><i data-lucide="key-round"></i>Atualizar senha</button>
-        </form>
-      </section>`;
-    }
-
     const signup = mode === 'signup';
     const forgot = mode === 'forgot';
     return `<section class="atlas-v2-auth-panel">
@@ -5257,14 +5243,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }
   }
 
-  function authRedirectUrl() {
-    if (!['http:', 'https:'].includes(window.location.protocol)) return undefined;
-    const url = new URL(window.location.href);
-    url.search = '?recovery=1';
-    url.hash = '';
-    return url.toString();
-  }
-
   async function submitAuthLogin(form) {
     renderAuth('loading');
     const { data, error } = await runtime.authClient.auth.signInWithPassword({
@@ -5324,17 +5302,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     renderAuth('login', 'Senha atualizada. Entre com a nova senha.');
   }
 
-  async function submitAuthReset(form) {
-    const password = String(form.elements.password.value || '');
-    const confirmation = String(form.elements.passwordConfirm.value || '');
-    if (password !== confirmation) return renderAuth('reset-password', 'As duas senhas precisam ser iguais.');
-    renderAuth('loading');
-    const { error } = await runtime.authClient.auth.updateUser({ password });
-    if (error) return renderAuth('reset-password', authErrorMessage(error));
-    await runtime.authClient.auth.signOut();
-    renderAuth('login', 'Senha atualizada. Entre novamente com sua nova senha.');
-  }
-
   async function handleAuthSubmit(event) {
     const form = event.target;
     const handlers = {
@@ -5342,7 +5309,6 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       'atlas-v2-auth-signup-form': submitAuthSignup,
       'atlas-v2-auth-forgot-form': submitAuthForgot,
       'atlas-v2-auth-recovery-code-form': submitAuthRecoveryCode,
-      'atlas-v2-auth-reset-form': submitAuthReset,
     };
     if (!handlers[form.id]) return;
     event.preventDefault();
@@ -5382,6 +5348,8 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }
   }
 
+  const LEGACY_RECOVERY_MESSAGE = 'Este link de redefinição não vale mais. Informe seu e-mail para receber um código.';
+
   async function bootstrapAuthentication() {
     const preview = new URLSearchParams(window.location.search).get('authPreview');
     if (preview && (window.location.protocol === 'file:' || ['localhost', '127.0.0.1'].includes(window.location.hostname))) {
@@ -5409,9 +5377,11 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
         if (session && ['INITIAL_SESSION', 'SIGNED_IN', 'TOKEN_REFRESHED', 'USER_UPDATED'].includes(event)) {
           runtime.authSession = session;
         }
+        // A tela antiga "Redefinir acesso" trocava a senha com uma sessao comum,
+        // que a API recusa (pede a senha atual). Recuperar senha agora e so
+        // pelo codigo enviado por e-mail.
         if (event === 'PASSWORD_RECOVERY') {
-          runtime.authSession = session || null;
-          renderAuth('reset-password');
+          renderAuth('forgot', LEGACY_RECOVERY_MESSAGE);
           return;
         }
         if (event === 'SIGNED_OUT') {
@@ -5433,10 +5403,16 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       renderAuth('login', authErrorMessage(error));
       return;
     }
-    if (new URLSearchParams(window.location.search).get('recovery') === '1' && data?.session) {
-      runtime.authSession = data.session;
-      renderAuth('reset-password');
-      return;
+    // Link antigo de redefinicao (?recovery=1): limpa o endereco e segue pelo
+    // fluxo de codigo; com sessao ativa, a pessoa so continua no Atlas.
+    if (new URLSearchParams(window.location.search).get('recovery') === '1') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('recovery');
+      try { window.history.replaceState(null, '', url.toString()); } catch (_) {}
+      if (!data?.session) {
+        renderAuth('forgot', LEGACY_RECOVERY_MESSAGE);
+        return;
+      }
     }
     await applyAuthSession(data?.session || null);
   }

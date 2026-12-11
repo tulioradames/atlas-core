@@ -210,4 +210,13 @@ function build(names, deps = {}, exportName = names[names.length - 1]) {
   assert(/'viewer-open-original': \(\) => \{ event\.preventDefault\(\); void openFreshOriginalLink\(target\); \}/.test(app));
 }
 
+// 12. Tela antiga "Redefinir acesso" (senha trocada com sessao comum, que a API
+// recusa) saiu: ?recovery=1 e PASSWORD_RECOVERY levam ao fluxo por codigo.
+{
+  assert(!app.includes('atlas-v2-auth-reset-form') && !/function submitAuthReset\(/.test(app), 'Tela antiga de redefinição ainda existe.');
+  assert(!app.includes("renderAuth('reset-password'"), 'Ainda há caminho para a tela antiga de redefinição.');
+  assert(/event === 'PASSWORD_RECOVERY'\) \{\s*renderAuth\('forgot', LEGACY_RECOVERY_MESSAGE\)/.test(app));
+  assert(/get\('recovery'\) === '1'\) \{[\s\S]{0,400}renderAuth\('forgot', LEGACY_RECOVERY_MESSAGE\)/.test(app));
+}
+
 console.log('PASS correções de frontend: anexos em cópias, sync pendente, importação, fórmulas, calendário, confirmações e service worker');
