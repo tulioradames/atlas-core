@@ -1,8 +1,9 @@
-ATLAS V2.5.0 HOMOLOGACAO - API E POSTGRESQL PROPRIOS
+ATLAS - API E POSTGRESQL PROPRIOS (versao atual: ver README.md)
 
-As instrucoes antigas abaixo sao historico. Para a arquitetura atual, consulte
-README.md e server/atlas-api/README.md. Aplique as migracoes numeradas em
-server/atlas-api/sql na ordem, usando backup antes da atualizacao.
+As instrucoes abaixo de "HISTORICO" sao de versoes antigas. Para a arquitetura
+atual, consulte README.md e server/atlas-api/README.md. A ordem completa das
+migracoes (supabase/ + server/atlas-api/sql/) esta em README.md, secao
+"Configuracao". Faca backup antes de qualquer atualizacao.
 Configure os segredos apenas no servidor e publique primeiro em homologacao.
 O frontend usa API_URL e nao recebe credenciais do banco.
 

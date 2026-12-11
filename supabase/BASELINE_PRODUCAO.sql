@@ -1,4 +1,14 @@
 -- =====================================================================
+-- ATENCAO (revisao 2026-12): ESTE RETRATO E ANTERIOR A
+--   * ATLAS_V2_4_3_BYPASS_ADMIN_MARCADO.sql e todas as V2_4_4, V2_4_5, V2_4_6;
+--   * todas as ATLAS_V2_5_* (papeis root/gestor/analista/visitante,
+--     ve_todos_os_quadros, formularios com subelementos e elementos);
+--   * server/atlas-api/sql/001..011 (contas proprias, papel atlas_app_user,
+--     auth.uid() -> atlas_current_user_id(), policies TO atlas_app_user).
+-- Para essas partes o estado atual e: esta base + os arquivos acima, na
+-- ordem de supabase/README.md. Nao foi regerado porque a regeracao exige
+-- acesso ao banco de producao; regere depois de aplicar a 011.
+-- =====================================================================
 -- LINHA DE BASE DO ESQUEMA EM PRODUCAO
 -- Gerado em 2026-09-18 com:
 --   pg_dump --schema-only --schema=public --no-owner --no-privileges

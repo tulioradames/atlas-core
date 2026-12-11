@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/portfolio-banner.svg" alt="Atlas Core — Gestão operacional, automação e redes" width="100%"></p>
 
-![Versão](https://img.shields.io/badge/versão-2.5.6.2-7c3aed)
+![Versão](https://img.shields.io/badge/versão-2.5.7-7c3aed)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
@@ -36,9 +36,16 @@ flowchart LR
 
 **Competências demonstradas:** desenvolvimento frontend e backend, APIs, bancos relacionais, autenticação, segurança de aplicações, automação e testes de regressão.
 
-**Explore:** [Manual do usuário](docs/MANUAL_USUARIO_V2.md) · [Segurança](SECURITY.md) · [Testes](tests/) · [Automação de qualidade](.github/workflows/quality.yml)
+**Explore:** [Manual do usuário](manual.html) · [Segurança](SECURITY.md) · [Testes](tests/) · [Automação de qualidade](.github/workflows/quality.yml)
 
 ## Documentação técnica e histórico de versões
+
+## Novidades da V2.5.7
+
+- Correções da revisão de dezembro/2026.
+
+Em instalações existentes, aplique `server/atlas-api/sql/011_correcoes_revisao_2026_12.sql`
+(último passo da ordem em [Configuração](#configuração)).
 
 ## Novidades da V2.5.6.2
 
@@ -111,8 +118,9 @@ de persistencia; a confirmacao antes da insercao local cobre a criacao direta.
 - localização com mapa, identidade visual renovada e abertos recentemente;
 - cliente da API com suporte a RPC single/maybeSingle, sem registros duplicados.
 
-Esta edição é a V2.5.3 Oficial. Alterações futuras devem ser validadas primeiro
-em homologação e promovidas somente após autorização explícita.
+Alterações devem ser validadas primeiro em homologação e promovidas somente
+após autorização explícita. Documentos de versões V2.0/V2.1 estão em
+[`docs/archive/`](docs/archive/) apenas como histórico.
 
 ## Arquitetura
 
@@ -138,7 +146,29 @@ sessão, SMTP e chaves de assinatura ficam exclusivamente no servidor.
 
 ## Configuração
 
-1. Aplique os SQLs de `server/atlas-api/sql/` na ordem numérica.
+1. Faça backup do banco e aplique os SQLs na ordem abaixo (todos são
+   idempotentes; pule apenas o que já estiver aplicado). As RPCs dos
+   formulários públicos ficam em `supabase/`, não em `server/atlas-api/sql/`.
+   Veja também [`supabase/README.md`](supabase/README.md) sobre o esquema real.
+   1. Instalação nova: restaure o esquema de `supabase/BASELINE_PRODUCAO.sql`
+      (estado de produção de 2026-09-18). Em instalação existente, pule.
+   2. Formulários públicos: `supabase/ATLAS_V2_4_5_FORMULARIOS.sql`,
+      `supabase/ATLAS_V2_4_6_FORMULARIOS_IMAGENS.sql` e
+      `supabase/ATLAS_V2_4_6_FORMULARIOS_REGISTROS_EXISTENTES.sql`.
+   3. Contas e papéis da V2.5.0 (defina antes, na mesma sessão,
+      `set atlas.root_email='root@example.com';`):
+      `supabase/ATLAS_V2_5_0_PAPEIS.sql`, `ATLAS_V2_5_0_PERFIL.sql`,
+      `ATLAS_V2_5_0_VISAO_SEM_PODER.sql`, `ATLAS_V2_5_0_FOTO_PERFIL.sql`,
+      `ATLAS_V2_5_0_FOTO_GUARD_SEM_DONO.sql`, `ATLAS_V2_5_0_TROCA_EMAIL.sql` e
+      `ATLAS_V2_5_0_CADASTRO_CONFIRMADO.sql`.
+   4. API Atlas: `server/atlas-api/sql/001_contas_sessoes_atlas.sql` até
+      `010_sla_notificacoes_unicas.sql`, em ordem numérica (a `004` reescreve as
+      funções privadas criadas no passo 2).
+   5. Formulários com subelementos e elementos:
+      `supabase/ATLAS_V2_5_4_FORMULARIOS_SUBELEMENTOS.sql` e depois
+      `supabase/ATLAS_V2_5_6_2_FORMULARIOS_ELEMENTOS.sql`.
+   6. Correções da revisão de dezembro/2026:
+      `server/atlas-api/sql/011_correcoes_revisao_2026_12.sql`.
 2. Crie um usuário PostgreSQL exclusivo para a API e conceda a ele o papel
    `atlas_app_user` e acesso às tabelas internas da API.
 3. Configure os serviços por variáveis de ambiente fora do repositório.
@@ -158,13 +188,27 @@ sessão, SMTP e chaves de assinatura ficam exclusivamente no servidor.
 
 ## Desenvolvimento
 
+Gerenciador de pacotes: **pnpm** (`pnpm-lock.yaml`). A única dependência de
+desenvolvimento é o PGlite, usado pelos testes de banco.
+
 ```powershell
-node --check js\v2.js
-node tests\static-audit.cjs
-node --test server\atlas-api\tests\security.test.cjs
+pnpm install --frozen-lockfile
+pnpm run test:all        # suítes unitárias (as mesmas que o deploy exige)
+pnpm run check:js        # node --check em todo JavaScript publicado
+pnpm run test:forms      # formulários e SLA contra PostgreSQL em PGlite
+pnpm run test:api        # server/atlas-api (node --test, sem banco)
+pnpm run test:files      # server/atlas-files
+pnpm run checksums       # regrava CHECKSUMS_SHA256.txt (rode antes do commit)
 ```
 
-O teste integrado da API requer uma base descartável:
+Os testes de navegador (`pnpm run test:browser-all`) precisam do Playwright,
+que não fica no lockfile: instale-o à parte e aponte `PLAYWRIGHT_PACKAGE` para a
+pasta do pacote (o CI fixa a versão em `.github/workflows/quality.yml`).
+Capturas de tela vão para `test-results/`.
+
+O teste integrado da API requer uma API e uma base descartáveis. Sem
+`TEST_API_BASE` ele falha com "NAO EXECUTADO" (não conta como aprovado); no CI
+só roda quando a variável de repositório `TEST_API_BASE` existe:
 
 ```powershell
 $env:TEST_API_BASE = "http://127.0.0.1:8790"
@@ -177,6 +221,27 @@ node server\atlas-api\tests\integration-smoke.cjs
 O script `deploy-cloudflare.ps1` publica em `SEU-WORKER-HOMOLOG` por padrão e verifica
 se `API_URL` pertence à homologação. Produção só é aceita com o parâmetro de
 confirmação explícito documentado no próprio script.
+
+### Variáveis de ambiente do servidor
+
+Modelos em `server/atlas-api/.env.example`, `server/atlas-files/.env.example` e
+`server-forms/.env.example`. Pontos que quebram o uso se ficarem de fora:
+
+- `ATLAS_PROXY_SECRET` (API, formulários **e** segredo do Worker com o mesmo
+  nome): o Worker repassa o IP real do navegador em `X-Atlas-Client-IP`, aceito
+  só com esse segredo. Sem ele, atrás do Worker todos chegam com o mesmo IP e o
+  limite de login/recuperação vale para a empresa inteira. O deploy preserva os
+  segredos do Worker (`keep_bindings`).
+- `ATLAS_TRUSTED_PROXIES` (API) e `ATLAS_FORMS_TRUSTED_PROXIES` (formulários):
+  IPs de proxy cujo `CF-Connecting-IP`/`X-Forwarded-For` valem. Sem segredo e
+  sem lista, os serviços avisam no log e usam o `X-Forwarded-For` anexado por
+  proxy de rede privada (aproximado). `ATLAS_FORMS_TRUST_PROXY=1` é legado:
+  confia em qualquer proxy de rede privada.
+- `ATLAS_ORIGENS` (arquivos): origens que podem chamar o conector; vazio usa
+  `ATLAS_ALLOWED_ORIGINS`. Sem nenhum dos dois, envio/prévia/lixeira de anexos
+  falham no navegador.
+- `ATLAS_LINK_LEGADO` (arquivos): `1` por padrão. Desligar (`0`) só depois que
+  todos os navegadores usarem a versão que pede links com validade.
 
 ## Direitos de uso
 

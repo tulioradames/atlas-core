@@ -3,11 +3,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
-let chromium;
-try { ({ chromium } = require('playwright')); }
-catch (_) {
-  ({ chromium } = require(path.join(process.env.USERPROFILE || '', '.cache', 'codex-runtimes', 'codex-primary-runtime', 'dependencies', 'node', 'node_modules', 'playwright')));
-}
+// PLAYWRIGHT_PACKAGE aponta para uma instalacao fora do projeto (o CI instala
+// a versao fixada em uma pasta temporaria, sem mexer no lockfile).
+const { chromium } = require(process.env.PLAYWRIGHT_PACKAGE || 'playwright');
 
 function kmz(xml) {
   const name = Buffer.from('doc.kml');

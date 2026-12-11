@@ -3,6 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const net = require('node:net');
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 24 * 1024 * 1024 + 256 * 1024;
@@ -22,12 +23,97 @@ function imageType(bytes) {
   return '';
 }
 
+function normalizeAddress(value) {
+  let text = String(value || '').trim();
+  if (/^::ffff:/i.test(text) && net.isIPv4(text.slice(7))) text = text.slice(7);
+  return text.toLowerCase();
+}
+
+// Redes privadas/loopback: onde o Caddy (docker) aparece como par TCP.
+const PRIVATE_NETWORKS = new net.BlockList();
+[['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['127.0.0.0', 8], ['100.64.0.0', 10], ['169.254.0.0', 16]]
+  .forEach(([address, prefix]) => PRIVATE_NETWORKS.addSubnet(address, prefix, 'ipv4'));
+[['fc00::', 7], ['fe80::', 10]].forEach(([address, prefix]) => PRIVATE_NETWORKS.addSubnet(address, prefix, 'ipv6'));
+PRIVATE_NETWORKS.addAddress('::1', 'ipv6');
+function isPrivateAddress(value) {
+  const address = normalizeAddress(value);
+  const family = net.isIP(address);
+  return family !== 0 && PRIVATE_NETWORKS.check(address, family === 6 ? 'ipv6' : 'ipv4');
+}
+
+// Mesma regra de server/atlas-api/src/rate-limit.cjs (este servico roda em
+// outro conteiner e nao enxerga aquele arquivo):
+//   ATLAS_PROXY_SECRET          - segredo que o Worker manda em
+//                                 X-Atlas-Proxy-Secret; so com ele vale
+//                                 X-Atlas-Client-IP.
+//   ATLAS_FORMS_TRUSTED_PROXIES - IPs de proxy (par TCP) cujo CF-Connecting-IP
+//                                 e X-Forwarded-For valem.
+//   ATLAS_FORMS_TRUST_PROXY=1   - legado: confia em qualquer par de rede
+//                                 privada (com aviso).
+// Sem nada disso: aviso alto e X-Forwarded-For anexado por par de rede
+// privada (o Caddy), para nao juntar todo mundo num balde so.
+function addressSettings(options, logger = console) {
+  const configured = options.trustedProxies ?? process.env.ATLAS_FORMS_TRUSTED_PROXIES ?? '';
+  const list = new Set((Array.isArray(configured) ? configured : String(configured).split(',')).map(normalizeAddress).filter((entry) => net.isIP(entry)));
+  const proxySecret = String(options.proxySecret ?? process.env.ATLAS_PROXY_SECRET ?? '');
+  const legacy = options.trustProxy ?? process.env.ATLAS_FORMS_TRUST_PROXY === '1';
+  if (legacy) logger.warn('[atlas-formularios] ATLAS_FORMS_TRUST_PROXY=1 (legado): confiando em qualquer proxy de rede privada. Prefira ATLAS_FORMS_TRUSTED_PROXIES e ATLAS_PROXY_SECRET.');
+  const nothing = !proxySecret && !list.size && !legacy;
+  if (nothing) logger.warn('[atlas-formularios] ATENCAO: ATLAS_PROXY_SECRET e ATLAS_FORMS_TRUSTED_PROXIES vazios. O IP do cliente para limite vira do X-Forwarded-For anexado pelo proxy de rede privada (Caddy) - aproximado.');
+  return {
+    isTrusted: (address) => list.has(address) || (legacy && isPrivateAddress(address)),
+    proxySecret,
+    fallbackPrivate: nothing,
+  };
+}
+
+function sameSecret(received, expected) {
+  if (!expected || !received) return false;
+  const a = crypto.createHash('sha256').update(String(received)).digest();
+  const b = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function rightmostUntrusted(chainHeader, isTrusted) {
+  const chain = String(chainHeader || '').split(',').map(normalizeAddress).filter(Boolean);
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    if (!net.isIP(chain[index])) return '';
+    if (!isTrusted(chain[index])) return chain[index];
+  }
+  return '';
+}
+
+// 1. X-Atlas-Client-IP com segredo do Worker; 2. par confiavel:
+// CF-Connecting-IP e X-Forwarded-For (da direita); 3. sem configuracao, par de
+// rede privada: ultimo X-Forwarded-For; 4. socket. CF-Connecting-IP de outro
+// par e ignorado.
+function clientAddress(req, settings) {
+  const options = settings instanceof Set ? { isTrusted: (address) => settings.has(address) } : (settings || {});
+  const isTrusted = options.isTrusted || (() => false);
+  const peer = normalizeAddress(req.socket?.remoteAddress);
+  if (options.proxySecret && sameSecret(req.headers['x-atlas-proxy-secret'], options.proxySecret)) {
+    const forwarded = normalizeAddress(req.headers['x-atlas-client-ip']);
+    if (net.isIP(forwarded)) return forwarded;
+  }
+  if (peer && isTrusted(peer)) {
+    const cloudflare = normalizeAddress(req.headers['cf-connecting-ip']);
+    if (net.isIP(cloudflare)) return cloudflare;
+    const forwarded = rightmostUntrusted(req.headers['x-forwarded-for'], isTrusted);
+    if (forwarded) return forwarded;
+  } else if (options.fallbackPrivate && peer && isPrivateAddress(peer)) {
+    const forwarded = rightmostUntrusted(req.headers['x-forwarded-for'], () => false);
+    if (forwarded) return forwarded;
+  }
+  return peer || 'desconhecido';
+}
+
 function createFormsServer(options = {}) {
   const databaseUrl = String(options.databaseUrl || process.env.ATLAS_FORMS_DATABASE_URL || '');
   const publicOrigin = String(options.publicOrigin || process.env.ATLAS_FORMS_PUBLIC_ORIGIN || '').replace(/\/+$/, '');
   const filesRoot = path.resolve(options.filesRoot || process.env.ATLAS_FORMS_FILES_ROOT || '/dados/atlas');
   const imageRoot = path.join(filesRoot, 'atlas-form-images');
-  const trustProxy = options.trustProxy ?? process.env.ATLAS_FORMS_TRUST_PROXY === '1';
+  const trustedProxies = addressSettings(options, options.logger || console);
+  const maxCounters = Number(options.maxCounters) > 0 ? Number(options.maxCounters) : 10000;
   const root = options.root || path.resolve(__dirname, '..');
   const counters = new Map();
   let active = 0;
@@ -94,13 +180,21 @@ function createFormsServer(options = {}) {
   }
   function rate(req, action, max, milliseconds) {
     const now = Date.now();
-    const address = trustProxy ? String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim() : req.socket.remoteAddress;
+    const address = clientAddress(req, trustedProxies);
     const hash = crypto.createHash('sha256').update(String(address)).digest('hex');
     const bucket = `${hash}:${action}`;
-    if (counters.size > 5000) for (const [id, record] of counters) if (record.end <= now) counters.delete(id);
-    if (counters.size > 10000 && !counters.has(bucket)) return false;
     let record = counters.get(bucket);
-    if (!record || record.end <= now) { record = { count: 0, end: now + milliseconds }; counters.set(bucket, record); }
+    if (!record || record.end <= now) {
+      counters.delete(bucket);
+      // Mapa cheio: remove janelas vencidas e, se preciso, as mais antigas,
+      // em vez de recusar todo IP novo.
+      if (counters.size >= maxCounters) {
+        for (const [id, entry] of counters) if (entry.end <= now) counters.delete(id);
+        while (counters.size >= maxCounters) counters.delete(counters.keys().next().value);
+      }
+      record = { count: 0, end: now + milliseconds };
+      counters.set(bucket, record);
+    }
     record.count += 1;
     return record.count <= max;
   }
@@ -170,7 +264,7 @@ function createFormsServer(options = {}) {
     headers(res);
     try {
       const url = new URL(req.url, 'http://localhost');
-      if (req.method === 'GET' && url.pathname === '/formularios/saude') return json(res, 200, { success: true, service: 'atlas-formularios', version: '2.5.6.2', images: true });
+      if (req.method === 'GET' && url.pathname === '/formularios/saude') return json(res, 200, { success: true, service: 'atlas-formularios', version: '2.5.7', images: true });
       const imageToken = url.pathname.match(/^\/formularios\/imagens\/([a-f0-9]{64})$/)?.[1];
       if (req.method === 'GET' && imageToken) {
         if (!rate(req, 'image', 240, 60000)) return json(res, 429, { error: 'Muitas tentativas. Aguarde um minuto.' });
@@ -251,9 +345,9 @@ function createFormsServer(options = {}) {
   server.atlasClose = () => pool?.end?.();
   return server;
 }
-module.exports = { createFormsServer, imageType, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_IMAGES };
+module.exports = { createFormsServer, imageType, clientAddress, addressSettings, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_IMAGES };
 if (require.main === module) {
   const server = createFormsServer();
-  server.listen(Number(process.env.ATLAS_FORMS_PORT || 8788), '0.0.0.0', () => console.log('atlas-formularios 2.5.6.2 pronto'));
+  server.listen(Number(process.env.ATLAS_FORMS_PORT || 8788), '0.0.0.0', () => console.log('atlas-formularios 2.5.7 pronto'));
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(() => Promise.resolve(server.atlasClose?.()).finally(() => process.exit(0))); setTimeout(() => process.exit(1), 10000).unref(); });
 }

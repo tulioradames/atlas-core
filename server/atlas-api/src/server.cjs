@@ -19,6 +19,26 @@ function createAtlasServer(options = {}) {
   const social = options.social || createSocial(database, config);
   const help = options.help || createHelp(database, config);
 
+  // Pasta da conexao, so para quem atlas_v2_can_storage_action liberou (a
+  // funcao confere de novo). undefined = banco sem a 011 (funcao ausente): o
+  // servico de arquivos entao segue com o valor antigo, vindo do navegador.
+  async function connectionRoot(userId, body) {
+    if (!body.connectionId) return null;
+    try {
+      return await database.transaction(async (client) => {
+        const result = await client.query(
+          'select public.atlas_v2_storage_connection_root($1::uuid, $2::uuid, $3::text) as root',
+          [body.boardId || null, body.connectionId, body.action || ''],
+        );
+        return result.rows[0]?.root ?? null;
+      }, userId);
+    } catch (error) {
+      if (error?.code === '42883') return undefined;
+      if (error?.code === '22P02') return null;
+      throw error;
+    }
+  }
+
   const server = http.createServer(async (req, res) => {
     const origin = String(req.headers.origin || '');
     setSecurityHeaders(res, origin, config.allowedOrigins);
@@ -72,7 +92,11 @@ function createAtlasServer(options = {}) {
           p_connection_id: body.connectionId || null,
           p_action: body.action || '',
         });
-        return sendJson(res, allowed === true ? 200 : 403, { allowed: allowed === true });
+        if (allowed !== true) return sendJson(res, 403, { allowed: false });
+        // O servico de arquivos usa a pasta registrada na conexao (e nao a que
+        // o navegador diz) para gravar e conferir a raiz de cada arquivo.
+        const rootFolderId = await connectionRoot(session.user.id, body);
+        return sendJson(res, 200, rootFolderId === undefined ? { allowed: true } : { allowed: true, rootFolderId });
       }
       if (req.method === 'POST' && url.pathname === '/atlas-api/v1/connectors/filter-files') {
         const body = await readJson(req, 256 * 1024);

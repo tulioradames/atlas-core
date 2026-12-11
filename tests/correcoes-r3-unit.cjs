@@ -2,7 +2,9 @@
 //
 // 1) O rodape do visualizador de anexos dizia "Armazenado no Google Drive do
 //    setor" em texto fixo. Depois da virada para o servidor proprio isso passou
-//    a ser falso para os setores migrados.
+//    a ser falso para os setores migrados. (Atualizado para o armazenamento
+//    central da V2.5.0: o rotulo segue storageForContext, que so aceita a
+//    conexao local centralizada.)
 // 2) O aviso de falha na sincronizacao repassava o texto cru do Postgres, que
 //    nao diz ao usuario o que fazer.
 //
@@ -46,32 +48,34 @@ function conferir(nome, condicao, detalhe) {
 // --- 1. rodape do visualizador ----------------------------------------------
 console.log('\nRodape do visualizador de anexos');
 
-runtime.data.storageConnections = [
-  { id: 'c-local', type: 'local', sector: 'Rede Geral', name: 'Servidor Rede Geral', status: 'active' },
-  { id: 'c-drive', type: 'drive', sector: 'Comercial', name: 'Drive do Comercial', status: 'active' },
-  { id: 'c-legado', sector: 'Financeiro', name: 'Drive do Financeiro', status: 'active' },
-];
-
+// Desde a V2.5.0 (docs/ARMAZENAMENTO_CENTRAL.md) todo anexo novo vai para a
+// UNICA conexao local marcada centralized=true; conexoes por quadro e Drive
+// nao sao mais destino. O rodape segue a mesma regra: so cita o servidor da
+// empresa quando existe o destino central, e nunca promete um Google Drive.
 const ctx = (connectionId) => ({ board: { storageConnectionId: connectionId } });
 
-const rotuloLocal = attachmentStorageLabel({}, ctx('c-local'));
-conferir('conexao local nao fala em Google Drive', !/Drive/i.test(rotuloLocal), rotuloLocal);
-conferir('conexao local diz servidor da empresa', /servidor da empresa/i.test(rotuloLocal), rotuloLocal);
-conferir('conexao local nomeia o setor', rotuloLocal.includes('Rede Geral'), rotuloLocal);
+runtime.data.storageConnections = [
+  { id: 'c-drive', type: 'drive', sector: 'Comercial', name: 'Drive do Comercial', status: 'active' },
+  { id: 'c-legado', sector: 'Financeiro', name: 'Drive do Financeiro', status: 'active' },
+  { id: 'c-central', type: 'local', centralized: true, sector: 'Rede Geral', name: 'Servidor Rede Geral', status: 'connected' },
+];
 
-const rotuloDrive = attachmentStorageLabel({}, ctx('c-drive'));
-conferir('conexao drive continua dizendo Google Drive', /Google Drive/.test(rotuloDrive), rotuloDrive);
-conferir('conexao drive nomeia o setor', rotuloDrive.includes('Comercial'), rotuloDrive);
+const rotuloLocal = attachmentStorageLabel({}, ctx('c-drive'));
+conferir('destino central nao fala em Google Drive', !/Drive/i.test(rotuloLocal), rotuloLocal);
+conferir('destino central diz servidor da empresa', /servidor da empresa/i.test(rotuloLocal), rotuloLocal);
+conferir('destino central nomeia o setor', rotuloLocal.includes('Rede Geral'), rotuloLocal);
 
-const rotuloLegado = attachmentStorageLabel({}, ctx('c-legado'));
-conferir('conexao sem tipo gravado conta como Drive', /Google Drive/.test(rotuloLegado), rotuloLegado);
-
-const rotuloPendente = attachmentStorageLabel({ localOnly: true }, ctx('c-local'));
+const rotuloPendente = attachmentStorageLabel({ localOnly: true }, ctx('c-central'));
 conferir('anexo ainda nao enviado avisa que e previa', /Prévia local/.test(rotuloPendente), rotuloPendente);
 conferir('anexo pendente nao promete um Drive', !/Drive/i.test(rotuloPendente), rotuloPendente);
 
-const rotuloSemConexao = attachmentStorageLabel({}, ctx('c-inexistente'));
-conferir('sem conexao resolvida nao inventa um destino', !/Drive|servidor/i.test(rotuloSemConexao), rotuloSemConexao);
+runtime.data.storageConnections = [
+  { id: 'c-drive', type: 'drive', centralized: true, sector: 'Comercial', name: 'Drive do Comercial', status: 'active' },
+  { id: 'c-desligado', type: 'local', centralized: true, sector: 'Rede Geral', name: 'Servidor', status: 'disabled' },
+];
+const rotuloSemCentral = attachmentStorageLabel({}, ctx('c-drive'));
+conferir('Drive marcado como central nao vira destino', !/Drive|servidor/i.test(rotuloSemCentral), rotuloSemCentral);
+conferir('sem destino central nao inventa um destino', rotuloSemCentral === 'Arquivo anexado', rotuloSemCentral);
 
 // --- 2. mensagem de falha na sincronizacao -----------------------------------
 console.log('\nMensagem de falha na sincronizacao');
@@ -109,7 +113,7 @@ conferir('erro desconhecido diz que nada foi aplicado', /nenhuma alteração foi
 conferir('erro desconhecido preserva o detalhe tecnico', desconhecido.includes('invalid input syntax'), desconhecido);
 
 // Nenhuma mensagem pode voltar vazia - um toast em branco e pior que o texto cru.
-const todas = [rls, fk, sessao, rede, lote, desconhecido, rotuloLocal, rotuloDrive, rotuloLegado, rotuloPendente, rotuloSemConexao];
+const todas = [rls, fk, sessao, rede, lote, desconhecido, rotuloLocal, rotuloPendente, rotuloSemCentral];
 conferir('nenhuma mensagem sai vazia', todas.every((t) => typeof t === 'string' && t.trim().length > 10));
 
 console.log(`\n${falhas === 0 ? 'TODOS OS TESTES PASSARAM' : `${falhas} FALHA(S)`}`);

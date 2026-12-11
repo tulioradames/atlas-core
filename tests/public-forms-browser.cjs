@@ -7,7 +7,9 @@ const {randomUUID}=require('node:crypto');
 const {formsDatabase}=require('./helpers/forms-database.cjs');
 const {createFormsServer}=require('../server-forms/server.cjs');
 let chromium;
-try{({chromium}=require('playwright'));}catch(_){({chromium}=require(path.join(process.env.USERPROFILE,'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')));}
+// PLAYWRIGHT_PACKAGE aponta para uma instalacao fora do projeto (o CI instala
+// a versao fixada em uma pasta temporaria, sem mexer no lockfile).
+({chromium}=require(process.env.PLAYWRIGHT_PACKAGE||'playwright'));
 async function expectSuccess(page) {
   await page.waitForFunction(() => !document.getElementById('form-success').hidden || !document.getElementById('form-error').hidden);
   assert.equal(await page.locator('#form-error').isVisible(), false, await page.locator('#form-error').textContent());
@@ -15,6 +17,7 @@ async function expectSuccess(page) {
 (async()=>{
   const {db,ids,rpc,save}=await formsDatabase();
   const root=path.resolve(__dirname,'..');
+  fs.mkdirSync(path.join(root,'test-results'),{recursive:true});
   const form=await save({title:'Solicitacao de visita tecnica',description:'Informe os dados para a equipe de campo.'});
   const server=createFormsServer({rpc});
   server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -33,11 +36,11 @@ async function expectSuccess(page) {
       await page.locator(`[name="${ids.select}"]`).selectOption('Aberto');
       assert.equal(await page.locator('[name="'+ids.select+'"] option').count(),2);
       const bounds=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));assert(bounds.scroll<=bounds.width+1);
-      await page.screenshot({path:path.join(root,`tests/forms-public-${width}.png`),fullPage:true});
+      await page.screenshot({path:path.join(root,`test-results/forms-public-${width}.png`),fullPage:true});
       await page.locator('#form-submit').click();await page.locator('#form-success').waitFor({state:'visible'});
       const item=await db.query('select * from atlas_v2_items where nome=$1',[`Cidade teste ${width}`]);assert.equal(item.rows.length,1);
       const values=await db.query('select valor from atlas_v2_item_values where item_id=$1 and column_id=$2',[item.rows[0].id,ids.number]);assert.equal(values.rows[0].valor,25.5);
-      await page.locator('#form-again').click();await page.locator('#form-content').waitFor({state:'visible'});
+      await page.locator('#form-again').click();await page.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);await page.locator('#form-content').waitFor({state:'visible'});
       assert.equal(await page.locator('[name="__name__"]').inputValue(),'');
       await page.close();
     }
@@ -52,7 +55,7 @@ async function expectSuccess(page) {
       await page.getByText('Subelemento publicado',{exact:true}).click();
       await page.locator(`[name="${ids.text}"]`).fill(`Preenchido no layout ${width}`);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-      await page.screenshot({path:path.join(root,`tests/forms-existing-${width}.png`),fullPage:true});
+      await page.screenshot({path:path.join(root,`test-results/forms-existing-${width}.png`),fullPage:true});
       await page.locator('#form-submit').click();await page.locator('#form-success').waitFor({state:'visible'});
       const value=await db.query('select valor from atlas_v2_item_values where item_id=$1 and column_id=$2',[existingChild,ids.text]);
       assert.equal(value.rows[0].valor,`Preenchido no layout ${width}`);await page.close();
@@ -64,17 +67,17 @@ async function expectSuccess(page) {
       assert((await subpage.locator('[name="__action__"]').count())>=4);
       assert.equal(await subpage.locator('.form-board-child').count(),1);
       assert.match(await subpage.locator('.form-selection-summary').textContent(),/Novo elemento/);
-      await subpage.screenshot({path:path.join(root,'tests/forms-managed-mobile.png'),fullPage:true});
+      await subpage.screenshot({path:path.join(root,'test-results/forms-managed-mobile.png'),fullPage:true});
       await subpage.setViewportSize({width:1440,height:900});
       assert.equal(await subpage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
-      await subpage.screenshot({path:path.join(root,'tests/forms-managed-desktop.png'),fullPage:true});
+      await subpage.screenshot({path:path.join(root,'test-results/forms-managed-desktop.png'),fullPage:true});
       await subpage.setViewportSize({width,height:900});
       await subpage.locator('[data-record-action="create_element"] [name="__name__"]').fill('Elemento pelo link '+width);
       await subpage.locator('[name="'+ids.text+'"]').fill('Valor principal');
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       const newParent=(await db.query('select id,parent_item_id from atlas_v2_items where nome=$1',['Elemento pelo link '+width])).rows[0];
       assert.equal(newParent.parent_item_id,null);
-      await subpage.locator('#form-again').click();
+      await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="create_subitem"][data-parent="${newParent.id}"]`).waitFor();
       await subpage.locator(`[name="__action__"][value="edit_element"][data-target="${existingParent}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="edit_element"] [name="__target__"]').inputValue(),existingParent);
@@ -83,7 +86,7 @@ async function expectSuccess(page) {
       assert.deepEqual(invalidEditControls, []);
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       assert.equal((await db.query('select nome from atlas_v2_items where id=$1',[existingParent])).rows[0].nome,'Elemento ajustado '+width);
-      await subpage.locator('#form-again').click();
+      await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="create_subitem"][data-parent="${existingParent}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="create_subitem"] [name="__parent__"]').inputValue(),existingParent);
       await subpage.locator('[data-record-action="create_subitem"] [name="__name__"]').fill('Criado pelo link '+width);
@@ -92,14 +95,14 @@ async function expectSuccess(page) {
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       const created=(await db.query('select id,parent_item_id from atlas_v2_items where nome=$1',['Criado pelo link '+width])).rows[0];
       assert.equal(created.parent_item_id,existingParent);
-      await subpage.locator('#form-again').click();
+      await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="edit_subitem"][data-target="${existingChild}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="create_subitem"] [name="__parent__"]').isDisabled(),true);
       assert.equal(await subpage.locator('[data-record-action="edit_subitem"] [name="__target__"]').inputValue(),existingChild);
       await subpage.locator('[name="'+ids.text+'"]').fill('Editado pelo link '+width);
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       assert.equal((await db.query('select valor from atlas_v2_item_values where item_id=$1 and column_id=$2',[existingChild,ids.text])).rows[0].valor,'Editado pelo link '+width);
-      await subpage.locator('#form-again').click();
+      await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="edit_subitem"][data-target="${existingChild}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="edit_subitem"] [name="__target__"]').inputValue(),existingChild);
       await subpage.locator('[data-record-action="edit_subitem"] [name="__name_edit__"]').fill('Nome ajustado '+width);
@@ -144,18 +147,18 @@ async function expectSuccess(page) {
     assert.equal(await page.locator('[data-form-action="copy-draft"]').isDisabled(),true);
     assert.match(await page.locator('.atlas-form-publication-status').textContent(),/Pausado/);
     await page.locator('[name="active"]').check();
-    assert.equal(await page.locator('#atlas-form-publication-label').textContent(),'Publicar formulario');
+    assert.equal(await page.locator('#atlas-form-publication-label').textContent(),'Publicar formulário');
     await page.locator('[name="label-0"]').fill('Descreva a solicitacao');
     await page.locator('[data-form-action="preview"]').click();
     assert.equal(await page.getByLabel('Descreva a solicitacao').count(),1);
     await page.locator('[data-form-action="return-editor"]').click();
     assert.equal(await page.locator('[name="label-0"]').inputValue(),'Descreva a solicitacao');
-    assert.equal(await page.locator('#atlas-form-publication-label').textContent(),'Publicar formulario');
+    assert.equal(await page.locator('#atlas-form-publication-label').textContent(),'Publicar formulário');
     assert.match(await page.locator('.atlas-form-publication-status').textContent(),/Pausado/);
     assert.equal(await page.locator('[data-form-action="copy-draft"]').isDisabled(),true);
     assert.equal((await db.query('select active from atlas_v2_public_forms where id=$1',[paused.id])).rows[0].active,false);
     const bounds=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));assert(bounds.scroll<=bounds.width+1);
-    await page.screenshot({path:path.join(root,'tests/forms-builder-mobile.png'),fullPage:true});
+    await page.screenshot({path:path.join(root,'test-results/forms-builder-mobile.png'),fullPage:true});
     await page.locator('[form="atlas-public-form-editor"]').click();
     await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('publicado'));
     const saved=(await db.query('select * from atlas_v2_public_forms where title=$1',['Formulario construido no Atlas'])).rows[0];assert(saved.active);assert.equal(saved.fields[0].label,'Descreva a solicitacao');

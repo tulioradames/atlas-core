@@ -7,7 +7,7 @@ const src = fs.readFileSync(path.join(root, 'js/v2.js'), 'utf8');
 const group = src.slice(src.indexOf('  function groupSlaNotifications('), src.indexOf('  async function refreshNotifications('));
 const ui = src.slice(src.indexOf('  function renderNotificationDot('), src.indexOf('  async function markAllNotificationsRead('));
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
   try {
     for (const width of [390, 1440]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });

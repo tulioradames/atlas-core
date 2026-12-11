@@ -1,10 +1,10 @@
-﻿name: Atlas quality
+name: Atlas quality
 
-# Ate a V2.4.1 este workflow rodava so "npm test", que e apenas
-# tests/static-audit.cjs - nenhuma das outras suites era executada aqui.
-# Uma regressao no motor de formulas, no tempo real, na conversa do elemento
-# ou nas confirmacoes de exclusao podia ser publicada com o check verde.
-# O smoke visual roda em job separado porque depende de navegador real.
+# Gerenciador de pacotes: pnpm, com o pnpm-lock.yaml versionado
+# (--frozen-lockfile falha se o lockfile nao bater com o package.json).
+# Ate a V2.5.6.2 este workflow rodava so test:all, a checagem de sintaxe de
+# js/v2.js e o smoke visual; os testes de banco (PGlite), da API, do servico de
+# arquivos, do KMZ e dos formularios no navegador ficavam fora do check.
 
 on:
   push:
@@ -14,26 +14,100 @@ permissions:
   contents: read
 
 jobs:
-  static-audit:
+  unit:
+    name: Unitarios, sintaxe e checksums
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm run test:all
-      - run: npm run check:js
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Suites unitarias (test:all)
+        run: pnpm run test:all
+      - name: Sintaxe de todo JavaScript publicado (check:js)
+        run: pnpm run check:js
+      - name: ESLint (lint)
+        run: pnpm run lint
+      - name: CHECKSUMS_SHA256.txt em dia
+        run: pnpm run checksums:check
+      - name: Servico de arquivos (server/atlas-files)
+        run: pnpm run test:files
+      # Os testes node:test da API nao carregam pg/bcryptjs/nodemailer nem
+      # precisam de banco, entao as dependencias de server/atlas-api nao sao
+      # instaladas aqui (o package-lock.json dela serve ao npm ci do Dockerfile).
+      - name: API (server/atlas-api, node --test)
+        run: pnpm run test:api
 
-  browser-smoke:
+  database:
+    name: Banco em PGlite (formularios e SLA)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:forms
+
+  api-integration:
+    name: API integrada (so com TEST_API_BASE)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Instalar Playwright + Chromium
-        run: |
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
+      # O teste integrado precisa de uma API Atlas de teste no ar. Sem a
+      # variavel de repositorio TEST_API_BASE ele NAO roda - e o passo abaixo
+      # diz isso com todas as letras, em vez de sair 0 como se tivesse passado.
+      - name: Teste integrado da API
+        if: ${{ vars.TEST_API_BASE != '' }}
+        env:
+          TEST_API_BASE: ${{ vars.TEST_API_BASE }}
+        run: node server/atlas-api/tests/integration-smoke.cjs
+      - name: Teste integrado NAO executado
+        if: ${{ vars.TEST_API_BASE == '' }}
+        run: echo "::notice title=integration-smoke::NAO EXECUTADO - defina a variavel de repositorio TEST_API_BASE para rodar server/atlas-api/tests/integration-smoke.cjs."
+
+  browser:
+    name: Navegador (smoke, KMZ, notificacoes, formularios)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      # PGlite e Playwright vem do lockfile (devDependencies).
+      - run: pnpm install --frozen-lockfile
+      # Playwright e devDependency fixa no package.json/pnpm-lock.yaml; aqui so
+      # se baixa o Chromium correspondente (e as dependencias do sistema).
+      - name: Instalar Chromium do Playwright
+        run: pnpm exec playwright install --with-deps chromium
       - name: Smoke visual (arquivo local, sem ambiente publicado)
         run: node tests/browser-smoke.cjs
+      - name: Importacao KMZ/KML
+        run: node tests/kmz-import-unit.cjs
+      - name: Notificacoes de SLA sem duplicatas
+        run: node tests/notification-dedup-browser.cjs
+      - name: Formularios publicos no navegador
+        run: node tests/public-forms-browser.cjs
+      - name: Guardar capturas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-navegador
+          path: test-results/
+          if-no-files-found: ignore

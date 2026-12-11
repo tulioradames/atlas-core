@@ -134,9 +134,16 @@ function orderClause(orders) {
   return entries.length ? ` order by ${entries.join(', ')}` : '';
 }
 
+function boundedInteger(value, fallback, maximum, label) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) throw Object.assign(new Error(`${label} invalido.`), { status: 400 });
+  return Math.min(maximum, Math.floor(number));
+}
+
 function limitClause(request, values) {
-  const limit = Math.max(0, Math.min(1000, Number(request.limit ?? 1000)));
-  const offset = Math.max(0, Number(request.offset || 0));
+  const limit = boundedInteger(request.limit, 1000, 1000, 'Limite');
+  const offset = boundedInteger(request.offset, 0, 10000000, 'Deslocamento');
   values.push(limit);
   const limitSql = ` limit $${values.length}`;
   if (!offset) return limitSql;
@@ -199,12 +206,23 @@ function createDataApi(database) {
         const orFilter = addOrFilter(request.or, values);
         if (orFilter) where.push(orFilter);
         const countSql = request.count === 'exact' ? 'count(*) over() as __atlas_total, ' : '';
+        const whereSql = where.length ? ` where ${where.join(' and ')}` : '';
+        const filterValues = values.length;
         const sql = `select ${countSql}${selectedColumns(request.select)} from public."${table}"`
-          + (where.length ? ` where ${where.join(' and ')}` : '')
+          + whereSql
           + orderClause(request.orders)
           + limitClause(request, values);
         const result = await client.query(sql, values);
-        const count = result.rows[0]?.__atlas_total === undefined ? null : Number(result.rows[0].__atlas_total);
+        let count = null;
+        if (request.count === 'exact') {
+          if (result.rows.length) count = Number(result.rows[0].__atlas_total);
+          else {
+            // count(*) over() nao produz linha quando a pagina vem vazia (tabela
+            // vazia, limit 0 ou offset alem do fim): conta separadamente.
+            const total = await client.query(`select count(*)::bigint as total from public."${table}"${whereSql}`, values.slice(0, filterValues));
+            count = Number(total.rows[0]?.total || 0);
+          }
+        }
         result.rows.forEach((row) => { delete row.__atlas_total; });
         return { rows: request.head ? [] : result.rows, count };
       }
@@ -279,4 +297,4 @@ function createDataApi(database) {
   return { query, rpc };
 }
 
-module.exports = { createDataApi, ALLOWED_TABLES, ALLOWED_RPCS, identifier, selectedColumns };
+module.exports = { createDataApi, ALLOWED_TABLES, ALLOWED_RPCS, identifier, selectedColumns, limitClause };

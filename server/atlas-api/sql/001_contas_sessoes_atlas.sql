@@ -84,22 +84,58 @@ create index if not exists atlas_one_time_codes_lookup_idx
 
 -- Copia contas existentes antes da retirada do provedor antigo. Os IDs sao
 -- preservados para manter atlas_profiles, permissoes, autoria e auditoria.
+-- TODAS as contas antigas sao copiadas, inclusive as sem senha (convite,
+-- login social ou cadastro incompleto): a 002 refaz as chaves estrangeiras de
+-- perfis e autoria para atlas_accounts e falharia se faltasse algum ID. Conta
+-- sem senha entra bloqueada e com hash vazio (o login recusa hash vazio).
+-- Reexecutar e seguro: conta ja copiada NUNCA e sobrescrita, porque a copia
+-- do provedor antigo pode estar desatualizada (senha trocada, e-mail trocado,
+-- bloqueio feito ja no Atlas).
+-- E-mail repetido (sem diferenciar maiusculas) entre contas ainda nao
+-- copiadas, ou com uma conta ja existente de outro id, interrompe a migracao
+-- com a lista: antes o "on conflict" engolia o conflito do indice de e-mail,
+-- a conta ficava de fora em silencio e a 002 falhava depois na chave
+-- estrangeira. Resolva os duplicados (unifique ou troque o e-mail) e reaplique.
 do $$
+declare
+  v_duplicados text;
 begin
   if to_regclass('auth.users') is not null then
+    execute $dup$
+      with pendentes as (
+        select u.id, lower(u.email) as email
+          from auth.users u
+         where nullif(u.email, '') is not null
+           and not exists (select 1 from public.atlas_accounts a where a.id = u.id)
+      ), conflitos as (
+        select p.email, p.id::text as id from pendentes p
+         where exists (select 1 from pendentes o where o.email = p.email and o.id <> p.id)
+        union
+        select p.email, p.id::text || ' (ja existe como ' || a.id::text || ')'
+          from pendentes p join public.atlas_accounts a on lower(a.email) = p.email and a.id <> p.id
+      )
+      select string_agg(email || ': ' || id, '; ' order by email, id) from conflitos
+    $dup$ into v_duplicados;
+    if v_duplicados is not null then
+      raise exception 'E-mails repetidos impedem copiar contas de auth.users: %', v_duplicados
+        using hint = 'Unifique ou troque o e-mail das contas listadas e reaplique este arquivo.';
+    end if;
+
     execute $copy$
       insert into public.atlas_accounts
         (id, email, password_hash, email_confirmed_at, confirmation_token,
          confirmation_sent_at, user_metadata, status, created_at, updated_at)
       select
         u.id,
-        lower(u.email),
-        u.encrypted_password,
+        coalesce(nullif(lower(u.email), ''), 'sem-email+' || u.id::text || '@atlas.invalid'),
+        coalesce(nullif(u.encrypted_password, ''), ''),
         u.email_confirmed_at,
         coalesce(u.confirmation_token, ''),
         u.confirmation_sent_at,
         coalesce(u.raw_user_meta_data, '{}'::jsonb),
         case
+          when nullif(u.encrypted_password, '') is null then 'blocked'
+          when nullif(u.email, '') is null then 'blocked'
           when p.status = 'bloqueado' then 'blocked'
           when p.status = 'pendente' then 'pending'
           else 'active'
@@ -108,15 +144,7 @@ begin
         coalesce(u.updated_at, now())
       from auth.users u
       left join public.atlas_profiles p on p.id = u.id
-      where u.email is not null
-        and nullif(u.encrypted_password, '') is not null
-      on conflict (id) do update set
-        email = excluded.email,
-        password_hash = excluded.password_hash,
-        email_confirmed_at = excluded.email_confirmed_at,
-        user_metadata = excluded.user_metadata,
-        status = excluded.status,
-        updated_at = now()
+      on conflict (id) do nothing
     $copy$;
   end if;
 end

@@ -13,6 +13,12 @@ excluido. IDs e raizes existentes sao preservados para nao quebrar previas.
 Envios novos para conexoes legadas sao recusados no servidor. Leitura, lixeira
 e restauracao de arquivos antigos continuam verificando o acesso ao quadro e
 o vinculo do arquivo. O servico de arquivos mantem a segunda validacao por ID.
+A raiz do setor que o servico de arquivos grava e confere vem da API
+(`/connectors/authorize` devolve `rootFolderId`, a pasta registrada na conexao
+autorizada, via `atlas_v2_storage_connection_root` da 011), nao do navegador.
+Arquivo gravado pela mesma conexao continua abrindo se a pasta dela mudar;
+conexao recriada com a mesma pasta tambem. Sem a 011 aplicada, a API omite o
+campo e o servico volta a usar o valor do navegador.
 Arquivos antigos externos nao sao copiados magicamente: uma eventual migracao
 fisica requer inventario, copia verificada e autorizacao separada.
 

@@ -1,10 +1,11 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { chromium } = require(path.join(process.env.USERPROFILE,
-  '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
+// PLAYWRIGHT_PACKAGE aponta para uma instalacao fora do projeto, como em
+// tests/browser-smoke.cjs; sem ela, vale o pacote 'playwright' resolvido.
+const { chromium } = require(process.env.PLAYWRIGHT_PACKAGE || 'playwright');
 (async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
+  const browser = await chromium.launch({ headless: true, executablePath: ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((candidate) => require('node:fs').existsSync(candidate)) });
   try {
     for (const width of [1440, 390]) for (const theme of ['light', 'dark']) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });

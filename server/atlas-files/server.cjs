@@ -32,22 +32,38 @@
  * deliberado: o banco do Atlas ja referencia esses ids, entao nada precisa ser
  * reescrito para o sistema voltar a enxergar os anexos.
  *
- * SOBRE O LINK DIRETO (/f/<id>/<assinatura>)
- * Serve o "abrir original". A assinatura e um HMAC do id: o endereco e
- * impossivel de adivinhar, mas quem tem o link entra - exatamente o mesmo
- * modelo do "qualquer pessoa com o link" do Drive, que e o que esta em uso
- * hoje. NAO e uma protecao por sessao. A visualizacao DENTRO do Atlas nao usa
- * esse caminho: usa a acao 'preview', que exige sessao e passa pelas duas
- * perguntas acima.
+ * SOBRE O LINK DIRETO
+ * Serve o "abrir original". Dois formatos:
+ *   /f/<id>/<assinatura>?exp=<unix>  link com validade, gerado pela acao 'link'
+ *                                    (exige sessao e as duas perguntas acima);
+ *                                    a assinatura cobre id + vencimento.
+ *   /f/<id>/<assinatura>             link legado, sem validade: HMAC so do id.
+ * O link legado continua aceito (padrao ATLAS_LINK_LEGADO=1) porque o Atlas
+ * guarda esse endereco no banco (view_url/thumbnail_url dos anexos enviados e
+ * dos migrados do Drive) e ainda depende dele:
+ *   - miniaturas do quadro e a imagem do visualizador usam thumbnailUrl/url
+ *     direto em <img src>; para arquivo deste servico (id de 32 hex) o
+ *     navegador nem guarda o fileId (normalizeImageEntries so aceita id do
+ *     Google), entao nao ha como cair na acao 'preview';
+ *   - PDF e demais tipos abertos em iframe no visualizador.
+ * Desde a 2.5.7 o navegador nao usa mais o endereco gravado: miniaturas,
+ * imagem do visualizador e PDF pedem links com validade em lote (acao
+ * 'links'), e "Abrir original"/"Baixar" pela acao 'link' (js/v2.js,
+ * hydrateFreshFileLinks e openFreshOriginalLink). O legado continua LIGADO
+ * por padrao por causa de navegadores ainda na versao anterior (cache do
+ * service worker) e de enderecos copiados para fora do Atlas. Para desligar:
+ * publique o frontend, espere todos recarregarem (ex.: uma semana ou o fim das
+ * sessoes, ATLAS_SESSION_DAYS) e defina ATLAS_LINK_LEGADO=0. Arquivo na
+ * lixeira nunca e entregue, em nenhum formato.
  */
 
 const http = require('node:http');
-const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { pipeline } = require('node:stream/promises');
 
-const VERSAO = '1.1.2-api-atlas';
+const VERSAO = '1.3.0-api-atlas';
 
 const CONFIG = {
   porta: Number(process.env.ATLAS_PORTA || 8787),
@@ -56,9 +72,15 @@ const CONFIG = {
   basePublica: (process.env.ATLAS_BASE_PUBLICA || '').replace(/\/+$/, ''),
   segredo: process.env.ATLAS_SEGREDO_LINK || '',
   maxMB: Number(process.env.ATLAS_MAX_MB || 30),
-  // Aceita qualquer origem por padrao, como o Apps Script fazia. Definir
-  // ATLAS_ORIGENS restringe a lista.
-  origens: (process.env.ATLAS_ORIGENS || '').split(',').map((v) => v.trim()).filter(Boolean),
+  // Origens do navegador autorizadas a chamar o conector: ATLAS_ORIGENS; na
+  // falta dela, ATLAS_ALLOWED_ORIGINS (a mesma lista da API - o app roda na
+  // origem do Worker e chama o conector de outra origem). Antes era '*'.
+  origens: (process.env.ATLAS_ORIGENS || process.env.ATLAS_ALLOWED_ORIGINS || '')
+    .split(',').map((v) => v.trim().replace(/\/+$/, '')).filter(Boolean),
+  // Validade dos links gerados pela acao 'link' (segundos, 60 s a 7 dias).
+  validadeLink: Math.min(7 * 86400, Math.max(60, Number(process.env.ATLAS_LINK_VALIDADE_S || 3600) || 3600)),
+  // Links legados (sem validade) continuam aceitos, salvo ATLAS_LINK_LEGADO=0.
+  aceitarLinkLegado: process.env.ATLAS_LINK_LEGADO !== '0',
 };
 
 for (const obrigatorio of ['apiUrl', 'basePublica', 'segredo']) {
@@ -66,6 +88,12 @@ for (const obrigatorio of ['apiUrl', 'basePublica', 'segredo']) {
     console.error(`[atlas-arquivos] configuracao ausente: ${obrigatorio}`);
     process.exit(1);
   }
+}
+
+if (!CONFIG.origens.length) {
+  try { CONFIG.origens.push(new URL(CONFIG.basePublica).origin); } catch (_) {}
+  console.warn(`[atlas-arquivos] ATENCAO: ATLAS_ORIGENS e ATLAS_ALLOWED_ORIGINS vazios; CORS liberado apenas para ${CONFIG.origens.join(', ') || '(nenhuma origem)'}. `
+    + 'Se o Atlas abre em outra origem (ex.: o *.workers.dev), envio, previa e lixeira de anexos VAO FALHAR no navegador. Defina ATLAS_ORIGENS.');
 }
 
 const BLOBS = path.join(CONFIG.dados, 'blobs');
@@ -182,8 +210,27 @@ function assinar(id) {
   return crypto.createHmac('sha256', CONFIG.segredo).update(`arquivo:${id}`).digest('hex').slice(0, 32);
 }
 
+function assinarComValidade(id, expira) {
+  return crypto.createHmac('sha256', CONFIG.segredo).update(`arquivo:${id}:${expira}`).digest('hex').slice(0, 32);
+}
+
+// Link legado, sem validade: e o endereco que o Atlas grava no banco no envio.
 function linkDireto(id) {
   return `${CONFIG.basePublica}/arquivos/f/${encodeURIComponent(id)}/${assinar(id)}`;
+}
+
+function linkComValidade(id, segundos = CONFIG.validadeLink) {
+  const expira = Math.floor(Date.now() / 1000) + segundos;
+  return {
+    url: `${CONFIG.basePublica}/arquivos/f/${encodeURIComponent(id)}/${assinarComValidade(id, expira)}?exp=${expira}`,
+    expiresAt: new Date(expira * 1000).toISOString(),
+  };
+}
+
+function mesmaAssinatura(recebida, esperada) {
+  const a = Buffer.from(String(recebida || ''));
+  const b = Buffer.from(String(esperada || ''));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // ---------------------------------------------------------------------------
@@ -216,12 +263,12 @@ async function chamarRpc(nome, token, corpo) {
   }
   try {
     const parsed = JSON.parse(texto);
-    return nome === 'atlas_v2_can_storage_action' ? parsed.allowed === true : parsed.data;
+    return nome === 'atlas_v2_can_storage_action' ? parsed : parsed.data;
   } catch (_) { return null; }
 }
 
 const PERMISSAO_DA_ACAO = Object.freeze({
-  testconnection: 'testconnection', upload: 'upload', preview: 'preview',
+  testconnection: 'testconnection', upload: 'upload', preview: 'preview', link: 'preview', links: 'preview',
   cleanup: 'upload', delete: 'delete_secure', restore: 'restore_secure', move: 'move',
 });
 
@@ -230,15 +277,32 @@ async function autorizarAcao(corpo, acao) {
   if (!permissao) throw new ErroAtlas('Acao sem permissao configurada.', 500);
   const token = String(corpo.authToken || '').trim();
   if (!token) throw new ErroAtlas('Sessao do Atlas ausente. Entre novamente no sistema.', 401);
-  const permitido = await chamarRpc('atlas_v2_can_storage_action', token, {
+  const resposta = await chamarRpc('atlas_v2_can_storage_action', token, {
     p_board_id: corpo.boardId || null,
     p_connection_id: corpo.connectionId || null,
     p_action: permissao,
   });
-  if (permitido !== true) {
+  if (resposta?.allowed !== true) {
     throw new ErroAtlas('Seu usuario nao possui permissao para esta operacao.', 403);
   }
+  // A API devolve a pasta registrada na conexao autorizada. Fica numa chave
+  // Symbol: nada vindo do JSON do navegador consegue preencher ou trocar.
+  if (Object.hasOwn(resposta, 'rootFolderId')) {
+    corpo[RAIZ_CONFIRMADA] = resposta.rootFolderId == null ? '' : String(resposta.rootFolderId);
+  }
   return token;
+}
+
+const RAIZ_CONFIRMADA = Symbol('raizConfirmada');
+
+/**
+ * Raiz do setor para gravar e conferir: a que a API confirmou para a conexao.
+ * So se a API ainda nao informa (banco sem a 011) vale o rootFolderId do
+ * navegador, como antes - e isso fica registrado no log de acesso.
+ */
+function raizEsperada(corpo) {
+  if (Object.hasOwn(corpo, RAIZ_CONFIRMADA)) return corpo[RAIZ_CONFIRMADA];
+  return String(corpo.rootFolderId || '');
 }
 
 /**
@@ -266,6 +330,9 @@ async function arquivosAutorizados(corpo, ids, capacidade) {
 /**
  * Contencao por setor.
  *
+ * A raiz comparada e a que a API confirmou para a conexao autorizada (ver
+ * raizEsperada), nunca o rootFolderId cru do navegador.
+ *
  * O conector do Drive recusava qualquer arquivo fora da pasta raiz da conexao -
  * uma segunda camada alem da permissao do banco. Aqui vale o mesmo: se o
  * arquivo foi gravado por este servico e guarda a raiz do setor, ela tem de
@@ -280,7 +347,12 @@ async function arquivosAutorizados(corpo, ids, capacidade) {
 function conferirRaiz(meta, corpo) {
   const raizDoArquivo = String(meta?.raiz || '');
   if (!raizDoArquivo) return true;
-  return raizDoArquivo === String(corpo.rootFolderId || '');
+  // Gravado pela MESMA conexao que a API acabou de autorizar: vale mesmo que
+  // a pasta registrada nela tenha mudado depois (conexao reconfigurada).
+  const conexaoDoArquivo = String(meta?.connectionId || '');
+  if (conexaoDoArquivo && conexaoDoArquivo === String(corpo.connectionId || '')) return true;
+  // Conexao recriada (id novo) com a mesma pasta continua valendo pela raiz.
+  return raizDoArquivo === raizEsperada(corpo);
 }
 
 async function exigirArquivoAutorizado(corpo, id, capacidade) {
@@ -332,6 +404,8 @@ const acoes = {
     return {
       success: true,
       writable: true,
+      // Eco do pedido: o teste de conexao roda ANTES da conexao existir (nao
+      // ha pasta registrada para confirmar) e nao toca em arquivo nenhum.
       folderId: String(corpo.rootFolderId || ''),
       folderName: 'Armazenamento do servidor Proxxima',
       connectorVersion: VERSAO,
@@ -376,7 +450,7 @@ const acoes = {
       sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
       caminho: caminhoLogico(corpo),
       connectionId: String(corpo.connectionId || ''),
-      raiz: String(corpo.rootFolderId || ''),
+      raiz: raizEsperada(corpo),
       boardId: String(corpo.boardId || ''),
       criadoEm: new Date().toISOString(),
       naLixeira: false,
@@ -414,6 +488,7 @@ const acoes = {
     if (!conferirRaiz(meta, corpo)) {
       throw new ErroAtlas('Este arquivo pertence a outro setor.', 403);
     }
+    if (meta?.naLixeira) throw new ErroAtlas('Este arquivo esta na lixeira.', 404);
     let mimeType = String(meta?.mimeType || '').toLowerCase();
     if (!mimeType) mimeType = tipoPorExtensao(meta?.nome || '');
     if (!mimeType.startsWith('image/')) throw new ErroAtlas('Este arquivo nao e uma imagem.');
@@ -434,6 +509,44 @@ const acoes = {
       base64: conteudo.toString('base64'),
       connectorVersion: VERSAO,
     };
+  },
+
+  // Link de "abrir original" com validade. Exige sessao, permissao de previa
+  // no quadro e permissao de leitura no arquivo.
+  async link(corpo) {
+    const token = await autorizarAcao(corpo, 'link');
+    limitarUso(token, 'link', 120);
+    const id = String(corpo.fileId || '').trim();
+    if (!idValido(id)) throw new ErroAtlas('Identificador de arquivo invalido.');
+    await exigirArquivoAutorizado(corpo, id, 'view');
+    const meta = await lerMeta(id);
+    if (!conferirRaiz(meta, corpo)) throw new ErroAtlas('Este arquivo pertence a outro setor.', 403);
+    if (meta?.naLixeira) throw new ErroAtlas('Este arquivo esta na lixeira.', 404);
+    try { await fsp.access(caminhoBlob(id)); } catch (_) {
+      throw new ErroAtlas('Arquivo nao encontrado no armazenamento do servidor.', 404);
+    }
+    return { success: true, fileId: id, ...linkComValidade(id), connectorVersion: VERSAO };
+  },
+
+  // Varios links com validade de uma vez (miniaturas e visualizador do Atlas):
+  // uma autorizacao e um filtro por pedido, ate 100 arquivos. Arquivo sem
+  // permissao, de outro setor, na lixeira ou ausente simplesmente nao volta.
+  async links(corpo) {
+    const token = await autorizarAcao(corpo, 'links');
+    limitarUso(token, 'links', 60);
+    const pedidos = idsPedidos(corpo);
+    if (pedidos.length > 100) throw new ErroAtlas('Peca no maximo 100 links por vez.');
+    const ids = pedidos.filter(idValido);
+    const permitidos = await arquivosAutorizados(corpo, ids, 'view');
+    const links = {};
+    for (const id of ids) {
+      if (!permitidos.has(id)) continue;
+      const meta = await lerMeta(id);
+      if (!conferirRaiz(meta, corpo) || meta?.naLixeira) continue;
+      try { await fsp.access(caminhoBlob(id)); } catch (_) { continue; }
+      links[id] = linkComValidade(id);
+    }
+    return { success: true, links, connectorVersion: VERSAO };
   },
 
   async delete(corpo) { return marcarLixeira(corpo, true, 'delete'); },
@@ -545,11 +658,9 @@ function tipoPorExtensao(nome) {
 // ---------------------------------------------------------------------------
 function cabecalhosCors(req, res) {
   const origem = req.headers.origin || '';
-  if (!CONFIG.origens.length) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-  } else if (CONFIG.origens.includes(origem)) {
+  res.setHeader('Vary', 'Origin');
+  if (origem && CONFIG.origens.includes(origem)) {
     res.setHeader('Access-Control-Allow-Origin', origem);
-    res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -589,9 +700,17 @@ async function entregarArquivo(req, res, id, assinatura) {
   if (!idValido(id)) return responderJson(res, 400, { success: false, error: 'Identificador invalido.' });
   // Comparacao em tempo constante: comparar com === vaza, pelo tempo de
   // resposta, quantos caracteres do inicio da assinatura o atacante acertou.
-  const esperada = Buffer.from(assinar(id));
-  const recebida = Buffer.from(String(assinatura || ''));
-  if (recebida.length !== esperada.length || !crypto.timingSafeEqual(recebida, esperada)) {
+  const parametros = new URL(req.url, 'http://x').searchParams;
+  const expTexto = parametros.get('exp');
+  if (expTexto !== null) {
+    const expira = Number(expTexto);
+    if (!/^\d{1,12}$/.test(expTexto) || !mesmaAssinatura(assinatura, assinarComValidade(id, expira))) {
+      return responderJson(res, 403, { success: false, error: 'Link invalido.' });
+    }
+    if (expira * 1000 < Date.now()) {
+      return responderJson(res, 410, { success: false, error: 'Link vencido. Abra o arquivo novamente pelo Atlas.' });
+    }
+  } else if (!CONFIG.aceitarLinkLegado || !mesmaAssinatura(assinatura, assinar(id))) {
     return responderJson(res, 403, { success: false, error: 'Link invalido.' });
   }
 
@@ -604,22 +723,35 @@ async function entregarArquivo(req, res, id, assinatura) {
   }
 
   const meta = await lerMeta(id);
+  if (meta?.naLixeira) return responderJson(res, 404, { success: false, error: 'Arquivo nao encontrado.' });
   const nome = meta?.nome || id;
   const tipo = meta?.mimeType || tipoPorExtensao(nome);
   // Tudo que nao for imagem ou PDF desce como anexo. Servir um .html ou um
   // .svg com Content-Type proprio seria executar script no dominio do Atlas.
   const embutivel = tipo.startsWith('image/') || tipo === 'application/pdf';
-  const baixar = new URL(req.url, 'http://x').searchParams.get('baixar') === '1';
+  const baixar = parametros.get('baixar') === '1';
 
+  let leitura;
+  try {
+    leitura = await fsp.open(caminho, 'r');
+  } catch (_) {
+    return responderJson(res, 404, { success: false, error: 'Arquivo nao encontrado.' });
+  }
   res.writeHead(200, {
     'Content-Type': embutivel ? tipo : 'application/octet-stream',
     'Content-Length': informacao.size,
     'Content-Disposition': `${embutivel && !baixar ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(nome)}`,
-    'Cache-Control': 'private, max-age=86400',
+    'Cache-Control': expTexto !== null ? 'private, max-age=300' : 'private, max-age=86400',
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'; sandbox",
   });
-  fs.createReadStream(caminho).pipe(res);
+  try {
+    await pipeline(leitura.createReadStream(), res);
+  } catch (erro) {
+    // Cliente que desiste no meio nao e falha do servidor.
+    if (erro?.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('[atlas-arquivos] falha ao entregar arquivo', erro?.message || erro);
+    res.destroy();
+  }
 }
 
 const servidor = http.createServer(async (req, res) => {
@@ -636,7 +768,9 @@ const servidor = http.createServer(async (req, res) => {
       status: res.statusCode,
       ms: Date.now() - comecou,
       arquivo: trilha.arquivo,
-      raiz: trilha.raiz,
+      raiz: trilha.corpo && Object.hasOwn(trilha.corpo, RAIZ_CONFIRMADA)
+        ? trilha.corpo[RAIZ_CONFIRMADA]
+        : (trilha.raiz ? `${trilha.raiz} (navegador)` : null),
       motivo: trilha.motivo,
     });
   });
@@ -685,6 +819,7 @@ const servidor = http.createServer(async (req, res) => {
       trilha.acao = acao || '(vazia)';
       trilha.arquivo = corpo.fileId || (Array.isArray(corpo.fileIds) ? corpo.fileIds[0] : null);
       trilha.raiz = corpo.rootFolderId || null;
+      trilha.corpo = corpo;
       const executar = acoes[acao];
       if (!executar) throw new ErroAtlas(`Acao desconhecida: ${acao || '(vazia)'}`);
       return responderJson(res, 200, await executar(corpo));
@@ -701,7 +836,12 @@ const servidor = http.createServer(async (req, res) => {
     if (!(erro instanceof ErroAtlas)) console.error('[atlas-arquivos]', erro);
     // O Atlas le a chave "error" para mostrar a mensagem ao usuario - mesmo
     // contrato do conector do Drive.
-    return responderJson(res, status, { success: false, error: erro.message || 'Falha inesperada.' });
+    // Erro inesperado: detalhe so no log, nunca na resposta.
+    if (res.headersSent) return res.destroy();
+    return responderJson(res, status, {
+      success: false,
+      error: erro instanceof ErroAtlas ? erro.message : 'Falha inesperada no servidor de arquivos. Tente novamente.',
+    });
   }
 });
 
