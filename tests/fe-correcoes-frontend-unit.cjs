@@ -69,7 +69,7 @@ function build(names, deps = {}, exportName = names[names.length - 1]) {
 
 // 7/15. KMZ: vinculo por indice de linha, chaves reservadas e limite do .kml.
 {
-  assert(app.includes('(mainType && parentIndex >= 0 ? createdByRowIndex.get(parentIndex) : null)'), 'Subitem do KMZ precisa ir para o pai da linha planejada.');
+  assert(app.includes('kmzImportParent(createdByRowIndex, mainType, parentIndex, target.id)'), 'Subitem do KMZ precisa ir para o pai da linha planejada.');
   const kmz = fs.readFileSync(path.join(root, 'js', 'kmz-import.js'), 'utf8');
   assert(kmz.includes("RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])") && kmz.includes('RESERVED_KEYS.has(key)'), 'Chave __proto__ precisa ser ignorada.');
   assert(kmz.includes("new TextDecoder('windows-1252')") && kmz.includes('O arquivo KML precisa estar em UTF-8'), 'KML fora de UTF-8 precisa de mensagem amigável.');
@@ -118,9 +118,9 @@ function build(names, deps = {}, exportName = names[names.length - 1]) {
   assert.equal(timers.length, 2, 'Depois do limite não agenda mais (o evento online ainda tenta).');
   timers[1].fn();
   assert.equal(scheduled, 1);
-  const sync = extract('syncRemoteData');
-  assert(/catch \(error\) \{[\s\S]*runtime\.remoteSyncQueued = true;[\s\S]*runtime\.remoteSyncFailedPending = true;/.test(sync), 'Falha de sync precisa marcar a fila.');
-  assert(/preserveUnsyncedRecovery\(pendingRecoveryDiff\(changes, removals, previous\)\)/.test(sync), 'O diff pendente precisa ir para a recuperação local.');
+  const failure = extract('registerRemoteSyncFailure');
+  assert(/runtime\.remoteSyncQueued = true;\s*runtime\.remoteSyncFailedPending = true;/.test(failure), 'Falha de sync precisa marcar a fila.');
+  assert(/preserveUnsyncedRecovery\(pendingRecoveryDiff\(changes, removals, previous\)\)/.test(failure), 'O diff pendente precisa ir para a recuperação local.');
   const refresh = extract('refreshRemoteApplication');
   assert(/if \(runtime\.remoteSyncFailedPending && runtime\.remoteReady\) \{\s*runtime\.remoteRefreshQueued = true;\s*return;/.test(refresh), 'Recarga do servidor não pode sobrescrever diff pendente.');
   assert(/\|\| runtime\.itemValueRpcInFlight > 0/.test(extract('hasUnsavedWork')), 'RPC de valor em voo precisa contar como trabalho não salvo.');
@@ -160,6 +160,189 @@ function build(names, deps = {}, exportName = names[names.length - 1]) {
   assert(!shell.test('/manual.html') && !shell.test('/formularios/abc') && !shell.test('/v2.html'));
   assert(sw.includes("if (url.pathname.includes('/atlas-api/')) return;"), 'API não pode passar pelo cache.');
   assert(/response\.ok && isAppShell/.test(sw));
+}
+
+// R2-1. Erro definitivo do servidor nao prende a fila para sempre.
+{
+  const syncFailureKind = build(['syncFailureKind'], { navigator: { onLine: true } });
+  assert.equal(syncFailureKind({ message: 'Failed to fetch', status: 0 }), 'transient');
+  assert.equal(syncFailureKind({ message: 'x', status: 503, code: '503' }), 'server');
+  assert.equal(syncFailureKind({ message: 'jwt expired', status: 401, code: 'PGRST301' }), 'transient');
+  assert.equal(syncFailureKind({ message: 'timeout', status: 408, code: '408' }), 'transient');
+  assert.equal(syncFailureKind({ message: 'rls', status: 403, code: '42501' }), 'permanent');
+  assert.equal(syncFailureKind({ message: 'fk', status: 409, code: '23503' }), 'permanent');
+  assert.equal(syncFailureKind({ message: 'Regra de validação', code: 'P0001' }), 'permanent');
+  assert.equal(syncFailureKind({ message: 'bad', status: 400, code: '400' }), 'permanent');
+  assert.equal(syncFailureKind(new Error('O servidor não confirmou o lote completo.')), 'server');
+  assert.equal(build(['syncFailureKind'], { navigator: { onLine: false } })({ message: 'x', status: 500 }), 'transient');
+
+  const makeSync = () => {
+    const store = new Map([['atlas-recuperacao', JSON.stringify({ userId: 'u', pending: { changes: {} } })]]);
+    const toasts = [];
+    const runtime = { data: { errors: [] }, remoteSyncFailures: 0, remoteSyncFailedPending: false, remoteSyncQueued: false };
+    let preserved = 0;
+    const register = build(['readUnsyncedRecovery', 'clearUnsyncedRecoveryPending', 'markRemoteSyncRecovered', 'syncFailureKind', 'recordRejectedSync', 'registerRemoteSyncFailure'], {
+      runtime,
+      navigator: { onLine: true },
+      REMOTE_SYNC_RETRY_LIMIT: 8,
+      STORAGE_KEY: 'atlas',
+      localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: (key) => store.delete(key) },
+      clearTimeout: () => {},
+      id: (prefix) => `${prefix}-1`,
+      toast: (message, error, options) => toasts.push({ message, error, options }),
+      mensagemDeFalhaNaSincronizacao: (error) => `explicação: ${error.message}`,
+      preserveUnsyncedRecovery: () => { preserved += 1; return true; },
+      pendingRecoveryDiff: (changes, removals, previous) => ({ changes, removals, previous }),
+    }, 'registerRemoteSyncFailure');
+    return { register, runtime, store, toasts, get preserved() { return preserved; } };
+  };
+  const diff = { changes: { atlas_v2_items: [{ id: 'i1' }] }, removals: {}, previous: {}, totalUnits: 1 };
+
+  // Permanente: libera a fila na primeira falha e vai para a Central de erros.
+  {
+    const ctx = makeSync();
+    const result = ctx.register({ message: 'violates row-level security', status: 403, code: '42501' }, diff);
+    assert.equal(result.abandoned, true);
+    assert.equal(ctx.runtime.remoteSyncFailedPending, false, 'Erro permanente não pode deixar a fila pendente.');
+    assert.equal(ctx.runtime.remoteSyncQueued, false, 'beforeunload não pode continuar avisando.');
+    assert.equal(ctx.store.has('atlas-recuperacao'), false, 'Registro de recuperação precisa ser descartado.');
+    assert.equal(ctx.preserved, 0);
+    assert.equal(ctx.runtime.data.errors.length, 1);
+    assert.match(ctx.runtime.data.errors[0].detail, /atlas_v2_items/);
+    assert.equal(ctx.toasts.length, 1);
+    assert.equal(ctx.toasts[0].options?.persistent, true);
+  }
+  // Rede: mantem a fila e o diff; nunca desiste sozinho.
+  {
+    const ctx = makeSync();
+    for (let attempt = 0; attempt < 12; attempt += 1) ctx.register({ message: 'Failed to fetch', status: 0 }, diff);
+    assert.equal(ctx.runtime.remoteSyncFailedPending, true);
+    assert.equal(ctx.runtime.remoteSyncQueued, true);
+    assert.equal(ctx.preserved, 12);
+    assert.equal(ctx.runtime.data.errors.length, 0);
+    assert.equal(ctx.toasts.length, 1, 'Só a primeira falha avisa.');
+  }
+  // 5xx: desiste depois de esgotar as tentativas.
+  {
+    const ctx = makeSync();
+    for (let attempt = 0; attempt < 8; attempt += 1) assert.equal(ctx.register({ message: 'x', status: 500, code: '500' }, diff).abandoned, false);
+    assert.equal(ctx.register({ message: 'x', status: 500, code: '500' }, diff).abandoned, true);
+    assert.equal(ctx.runtime.remoteSyncFailedPending, false);
+    assert.equal(ctx.runtime.remoteSyncFailures, 0);
+    assert.equal(ctx.runtime.data.errors.length, 1);
+  }
+  const sync = extract('syncRemoteData');
+  assert(/catch \(error\) \{[\s\S]*registerRemoteSyncFailure\(error, \{ changes, removals, previous, totalUnits \}\)/.test(sync), 'Falha de sync precisa passar pela classificação.');
+  assert(/else if \(syncAbandoned\) \{[\s\S]*refreshRemoteApplication/.test(sync), 'Lote recusado precisa recarregar a versão do servidor.');
+
+  // Reenvio na abertura: limite entre recargas e erro permanente descarta.
+  const makeReplay = (record) => {
+    const store = new Map([['atlas-recuperacao', JSON.stringify(record)]]);
+    const toasts = [];
+    const runtime = { data: { errors: [] } };
+    const fail = build(['readUnsyncedRecovery', 'clearUnsyncedRecoveryPending', 'syncFailureKind', 'recordRejectedSync', 'registerRecoveryReplayFailure'], {
+      runtime,
+      navigator: { onLine: true },
+      RECOVERY_REPLAY_LIMIT: 3,
+      STORAGE_KEY: 'atlas',
+      localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: (key) => store.delete(key) },
+      id: (prefix) => `${prefix}-1`,
+      toast: (message, error, options) => toasts.push({ message, error, options }),
+      mensagemDeFalhaNaSincronizacao: (error) => `explicação: ${error.message}`,
+    }, 'registerRecoveryReplayFailure');
+    return { fail, store, toasts, runtime };
+  };
+  {
+    const record = { userId: 'u', pending: { changes: { t: [{ id: 'a' }] } } };
+    const ctx = makeReplay(record);
+    assert.equal(ctx.fail(record, { message: 'x', status: 500 }, 1, 'ontem'), false);
+    assert.equal(JSON.parse(ctx.store.get('atlas-recuperacao')).replayAttempts, 1);
+    const again = JSON.parse(ctx.store.get('atlas-recuperacao'));
+    assert.equal(ctx.fail(again, { message: 'Failed to fetch', status: 0 }, 1, 'ontem'), false);
+    assert.equal(JSON.parse(ctx.store.get('atlas-recuperacao')).replayAttempts, 1, 'Falha de rede não conta para o limite.');
+    assert.equal(ctx.fail({ ...again, replayAttempts: 2 }, { message: 'x', status: 500 }, 1, 'ontem'), true);
+    assert.equal(ctx.store.has('atlas-recuperacao'), false, 'Depois do limite o registro sai do armazenamento.');
+    assert.equal(ctx.runtime.data.errors.length, 1);
+  }
+  {
+    const record = { userId: 'u', pending: { changes: { t: [{ id: 'a' }] } } };
+    const ctx = makeReplay(record);
+    assert.equal(ctx.fail(record, { message: 'fk', code: '23503', status: 409 }, 1, 'ontem'), true);
+    assert.equal(ctx.store.has('atlas-recuperacao'), false);
+    assert.equal(ctx.runtime.data.errors.length, 1);
+  }
+  assert(/catch \(error\) \{[\s\S]*registerRecoveryReplayFailure\(record, error, totalUnits, savedAt\)/.test(extract('replayUnsyncedRecovery')), 'Reenvio precisa usar o limite entre recargas.');
+}
+
+// R2-2. Recarga que substitui runtime.data libera a fila de falha.
+{
+  const timers = [];
+  const store = new Map([['atlas-recuperacao', JSON.stringify({ userId: 'u', pending: { changes: { t: [{ id: 'a' }] } } })]]);
+  let replays = 0;
+  const runtime = {
+    remoteSyncFailedPending: true, remoteReady: false, remoteSyncFailures: 3, recoveryReplayAttempted: true,
+    data: { workspaces: [{ id: 'w' }], local: true }, remoteRows: {}, dataRevision: 1, loadedItemValues: new Set(),
+  };
+  const refresh = build(['readUnsyncedRecovery', 'clearUnsyncedRecoveryPending', 'markRemoteSyncRecovered', 'refreshRemoteApplication'], {
+    runtime,
+    STORAGE_KEY: 'atlas',
+    localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: (key) => store.delete(key) },
+    clearTimeout: () => {},
+    setTimeout: (fn, delay) => { timers.push({ fn, delay }); return timers.length; },
+    document: { body: { classList: { add() {}, remove() {} } } },
+    loadRemoteData: async () => { runtime.data = { workspaces: [{ id: 'w' }], server: true }; runtime.remoteRows = { t: [] }; return runtime.data; },
+    upsertAuthenticatedUser: () => {},
+    renderSoon: () => {},
+    hydrateDeferredRemoteData: () => {},
+    replayUnsyncedRecovery: () => { replays += 1; },
+    scheduleRemoteSync: () => {},
+    toast: () => {},
+    console: { error() {} },
+  }, 'refreshRemoteApplication');
+  Promise.resolve(refresh(null, null, { full: false, silent: true })).then(() => {
+    assert.equal(runtime.data.server, true);
+    assert.equal(runtime.remoteSyncFailedPending, false, 'Depois de trocar runtime.data pela versão do servidor a fila de falha precisa ser liberada.');
+    assert.equal(runtime.remoteSyncFailures, 0);
+    assert.equal(runtime.recoveryReplayAttempted, false, 'O diff guardado precisa poder ser reenviado com a verificação de conflito.');
+    assert.equal(store.has('atlas-recuperacao'), true, 'O diff guardado continua para o reenvio.');
+    assert.equal(replays, 1);
+  }).catch((error) => { console.error(error); process.exitCode = 1; });
+  const sync = extract('syncRemoteData');
+  assert(/if \(conflictEntries\.length\) \{[\s\S]*markRemoteSyncRecovered\(\);[\s\S]*return false;/.test(sync), 'Conflito precisa liberar a fila de falha.');
+}
+
+// R2-5. Aviso para "1,500" (possivel milhar no formato americano).
+{
+  const columns = build(['ambiguousThousandsColumns']);
+  const rows = [{ A: '1,500', B: '2,5', C: 'texto', D: '' }, { A: '3', B: '12,250', C: '1.234,56', D: ' 999,000 ' }];
+  assert.deepEqual(columns(['A', 'B', 'C', 'D'], rows), ['A', 'B', 'D']);
+  assert.deepEqual(columns(['C'], rows), []);
+  assert(extract('openImportPreview').includes('ambiguousThousandsColumns(preview.headers, preview.rows)'), 'A revisão precisa mostrar o aviso.');
+}
+
+// R2-6. KMZ: o subitem so vai para o pai criado no MESMO grupo de destino.
+{
+  const kmzParent = build(['kmzImportParent']);
+  const map = new Map([[0, { id: 'p', groupId: 'g1' }]]);
+  assert.equal(kmzParent(map, 'Poste', 0, 'g1')?.id, 'p');
+  assert.equal(kmzParent(map, 'Poste', 0, 'g2'), null, 'Pai em outro grupo não pode receber o subitem.');
+  assert.equal(kmzParent(map, '', 0, 'g1'), null);
+  assert.equal(kmzParent(map, 'Poste', -1, 'g1'), null);
+  assert(extract('confirmImport').includes('kmzImportParent(createdByRowIndex, mainType, parentIndex, target.id)'), 'confirmImport precisa respeitar o grupo do pai.');
+}
+
+// R2-3. Avisos curtos de validacao expiram; erro com modal aberto nao cobre o rodape.
+{
+  const toastSource = extract('toast');
+  assert(toastSource.includes('if (!persistent) setTimeout(() => entry.remove(), 10000);'), 'Aviso de validação precisa expirar.');
+  const css = fs.readFileSync(path.join(root, 'css', 'v2.css'), 'utf8');
+  assert(css.includes('body:has(#atlas-v2-overlay-root > .atlas-v2-overlay) .atlas-v2-toast-region'), 'Com modal aberto os avisos sobem para o topo.');
+}
+
+// R2-4. Painel de versoes do visualizador fica dentro da armadilha de foco.
+{
+  const trap = extract('trapOverlayFocus');
+  assert(trap.includes("dialog.closest('.atlas-v2-overlay') || dialog"), 'A armadilha precisa usar o contêiner da camada.');
 }
 
 console.log('PASS correções de frontend: anexos em cópias, sync pendente, importação, fórmulas, calendário, confirmações e service worker');
