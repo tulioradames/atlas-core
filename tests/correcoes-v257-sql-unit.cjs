@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
-const read = (entry) => fs.readFileSync(path.join(root, entry), 'utf8');
+const read = (entry) => fs.readFileSync(path.join(root, entry), 'utf8').replace(/\r\n/g, '\n');
 let falhas = 0;
 function conferir(nome, condicao) {
   if (condicao) console.log(`  ok   ${nome}`);
