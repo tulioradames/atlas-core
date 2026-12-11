@@ -13,12 +13,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # Playwright fica FORA do package.json/lockfile (fixar como devDependency
-  # exigiria regenerar o pnpm-lock.yaml). A versao e fixada aqui e instalada
-  # em pasta temporaria; os testes a acham por PLAYWRIGHT_PACKAGE.
-  PLAYWRIGHT_VERSION: 1.62.1
-
 jobs:
   unit:
     name: Unitarios, sintaxe e checksums
@@ -37,13 +31,15 @@ jobs:
         run: pnpm run test:all
       - name: Sintaxe de todo JavaScript publicado (check:js)
         run: pnpm run check:js
+      - name: ESLint (lint)
+        run: pnpm run lint
       - name: CHECKSUMS_SHA256.txt em dia
         run: pnpm run checksums:check
       - name: Servico de arquivos (server/atlas-files)
         run: pnpm run test:files
       # Os testes node:test da API nao carregam pg/bcryptjs/nodemailer nem
-      # precisam de banco; server/atlas-api nao tem lockfile, entao nao ha
-      # instalacao reprodutivel a fazer aqui.
+      # precisam de banco, entao as dependencias de server/atlas-api nao sao
+      # instaladas aqui (o package-lock.json dela serve ao npm ci do Dockerfile).
       - name: API (server/atlas-api, node --test)
         run: pnpm run test:api
 
@@ -94,13 +90,12 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # PGlite e usado por tests/public-forms-browser.cjs.
+      # PGlite e Playwright vem do lockfile (devDependencies).
       - run: pnpm install --frozen-lockfile
-      - name: Instalar Playwright ${{ env.PLAYWRIGHT_VERSION }} + Chromium
-        run: |
-          npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-package-lock "playwright@$PLAYWRIGHT_VERSION"
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
-          echo "PLAYWRIGHT_PACKAGE=$RUNNER_TEMP/pw/node_modules/playwright" >> "$GITHUB_ENV"
+      # Playwright e devDependency fixa no package.json/pnpm-lock.yaml; aqui so
+      # se baixa o Chromium correspondente (e as dependencias do sistema).
+      - name: Instalar Chromium do Playwright
+        run: pnpm exec playwright install --with-deps chromium
       - name: Smoke visual (arquivo local, sem ambiente publicado)
         run: node tests/browser-smoke.cjs
       - name: Importacao KMZ/KML

@@ -5,6 +5,7 @@
   "description": "Atlas V2.5.7 Oficial - correcoes da revisao de dezembro/2026",
   "scripts": {
     "check:js": "node tests/check-syntax.cjs",
+    "lint": "eslint .",
     "test": "node tests/static-audit.cjs",
     "test:drive": "node tests/drive-connector-unit.cjs",
     "test:formula": "node tests/formula-engine-unit.cjs",
@@ -40,6 +41,10 @@
   },
   "atlasVendorManifest": "assets/vendor/VENDOR_MANIFEST.json",
   "devDependencies": {
-    "@electric-sql/pglite": "0.5.9"
+    "@electric-sql/pglite": "0.5.9",
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
+    "playwright": "1.62.1"
   }
 }
