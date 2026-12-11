@@ -118,6 +118,26 @@ begin
   end if;
 end $$;
 
+-- 2b. Coluna apagada: o DELETE em cascata dos valores chega a quem ve o
+--     quadro (mesmo com a coluna bloqueada antes), sem o conteudo antigo.
+select set_config('atlas.user_id','00000000-0000-0000-0000-0000000000a1',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}',true);
+truncate feed_cursor;
+insert into feed_cursor select coalesce(max(id),0) from public.atlas_v2_change_log;
+delete from public.atlas_v2_columns where id = '50000000-0000-0000-0000-000000000002';
+select set_config('atlas.user_id','00000000-0000-0000-0000-0000000000b2',true);
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-0000000000b2","role":"authenticated"}',true);
+do $$
+declare v jsonb; v_entry jsonb;
+begin
+  v := public.atlas_v2_get_changes_since((select id from feed_cursor), 500);
+  select e into v_entry from jsonb_array_elements(v->'changes') e
+   where e->>'table' = 'atlas_v2_item_values' and e->>'eventType' = 'DELETE'
+     and e->'old'->>'column_id' = '50000000-0000-0000-0000-000000000002';
+  if v_entry is null then raise exception 'FALHA 2b: DELETE do valor da coluna apagada nao chegou: %', v; end if;
+  if v::text like '%segredo-coluna%' then raise exception 'FALHA 2b: conteudo da coluna apagada vazou'; end if;
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- 5. Sincronizar perfil nao apaga o e-mail (Root passa pelo gatilho).
 -- ---------------------------------------------------------------------------

@@ -266,9 +266,18 @@ begin
   if p_table in ('atlas_v2_item_values', 'atlas_v2_attachments', 'atlas_v2_item_messages') then
     -- Mesma regra das policies de SELECT: coluna visivel (valores e anexos)
     -- E elemento visivel no escopo atual dele.
-    if p_table <> 'atlas_v2_item_messages'
-       and not coalesce(public.atlas_v2_can_column(nullif(p_row->>'column_id','')::uuid, 'view'), false) then
-      return false;
+    -- Coluna ja apagada (so acontece no lado antigo de um DELETE em cascata):
+    -- nao ha regra de coluna para consultar, e o cliente precisa remover o
+    -- valor que tinha. Vale quem ve o quadro.
+    if p_table <> 'atlas_v2_item_messages' then
+      v_id := nullif(p_row->>'column_id','')::uuid;
+      if v_id is not null and not exists (select 1 from public.atlas_v2_columns c where c.id = v_id) then
+        if not coalesce(public.atlas_v2_can_view_board(p_board), false) then
+          return false;
+        end if;
+      elsif not coalesce(public.atlas_v2_can_column(v_id, 'view'), false) then
+        return false;
+      end if;
     end if;
     v_item := nullif(p_row->>'item_id','')::uuid;
     if v_item is null then
@@ -368,7 +377,17 @@ begin
         else j.event_type
       end as event_type,
       case when j.board_id is null or j.new_ok then j.row_new end as row_new,
-      case when j.board_id is null or j.old_ok then j.row_old end as row_old
+      case
+        when j.board_id is not null and j.old_ok
+             and j.table_name in ('atlas_v2_item_values', 'atlas_v2_attachments')
+             and not exists (select 1 from public.atlas_v2_columns c
+                             where c.id = nullif(j.row_old->>'column_id','')::uuid)
+          -- Coluna apagada: o cliente so precisa saber O QUE remover. O
+          -- conteudo antigo nao sai (a regra da coluna nao pode mais ser lida).
+          then jsonb_build_object('id', j.row_old->'id', 'item_id', j.row_old->'item_id',
+                                  'column_id', j.row_old->'column_id')
+        when j.board_id is null or j.old_ok then j.row_old
+      end as row_old
     from judged j
     where j.board_id is null or j.new_ok or j.old_ok
   )
