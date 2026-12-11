@@ -55,6 +55,10 @@ for (const alvo of ['atlas_v2_public_form_definition(text)', 'atlas_v2_submit_pu
 }
 conferir('7: tabelas de servico saem de atlas_app_user',
   sql.includes("'public.atlas_v2_form_images', 'public.atlas_v2_backup_options_v243'"));
+conferir('7: logins herdeiros de atlas_app_user recebem as funcoes direto, antes do revoke',
+  /pg_auth_members/.test(sql) && /r\.rolcanlogin/.test(sql)
+  && sql.indexOf("execute format('grant execute on function %s to %I', v_alvo, v_papel)")
+     < sql.indexOf("execute format('revoke all on function %s from public, atlas_app_user', v_alvo)"));
 conferir('7: delete_form_images (usada pela API) continua', /perdeu atlas_v2_delete_form_images/.test(sql));
 conferir('9: gatilho trava participantes', /new\.user_low is distinct from old\.user_low/.test(sql)
   && /before update on public\.atlas_direct_conversations/.test(sql));

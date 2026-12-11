@@ -263,5 +263,23 @@ end $$;
 reset role;
 rollback to savepoint s_raiz;
 
+-- ---------------------------------------------------------------------------
+-- 7b. Papel de login herdeiro de atlas_app_user (servico de formularios)
+--     recebe as funcoes diretamente; atlas_app_user nao.
+-- ---------------------------------------------------------------------------
+do $$
+begin
+  if not has_function_privilege('atlas_forms_login', 'public.atlas_v2_submit_public_form(text,uuid,jsonb,jsonb)', 'execute') then
+    raise exception 'FALHA 7b: login herdeiro de atlas_app_user perdeu o envio do formulario';
+  end if;
+  if not exists (select 1 from information_schema.routine_privileges
+                 where grantee = 'atlas_forms_login' and routine_name = 'atlas_v2_public_form_definition') then
+    raise exception 'FALHA 7b: concessao nao foi direta';
+  end if;
+  if has_function_privilege('atlas_app_user', 'public.atlas_v2_public_form_definition(text)', 'execute') then
+    raise exception 'FALHA 7b: atlas_app_user ainda executa a definicao do formulario';
+  end if;
+end $$;
+
 select 'CONFERENCIAS 011 OK' as resultado;
 rollback;

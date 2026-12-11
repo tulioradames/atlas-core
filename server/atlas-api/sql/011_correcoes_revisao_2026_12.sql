@@ -864,16 +864,34 @@ end $$;
 --   * Nenhum codigo le atlas_v2_form_images ou o backup direto: as funcoes
 --     acima sao SECURITY DEFINER.
 --
--- O papel de login do servico de formularios nao esta no repositorio. Se for
--- atlas_api, ele so executava estas funcoes POR HERANCA de atlas_app_user;
--- por isso elas sao concedidas a atlas_api diretamente (alem de
--- service_role). A API nunca as chama sem "set role", e sob atlas_app_user a
--- concessao de atlas_api nao vale.
+-- O papel de login do servico de formularios (ATLAS_FORMS_DATABASE_URL) nao
+-- esta no repositorio. Qualquer papel de LOGIN que herde de atlas_app_user
+-- (direta ou indiretamente, ex.: atlas_api) so executava estas funcoes POR
+-- HERANCA; tirar de atlas_app_user o deixaria sem elas. Por isso cada um
+-- desses papeis recebe a concessao DIRETAMENTE (alem de service_role e
+-- atlas_api, se existirem), e so depois atlas_app_user perde a sua. A API nunca
+-- as chama sem "set role", e sob atlas_app_user a concessao direta nao vale.
+-- Papel de login criado DEPOIS desta migracao precisa de
+--   grant execute on function <funcao> to <papel>;
+-- (lista acima) se for usado pelo servico de formularios.
 do $$
 declare
   v_alvo text;
   v_papel text;
+  v_papeis text[];
 begin
+  with recursive membros(roleid) as (
+    select m.member from pg_auth_members m
+     where m.roleid = (select oid from pg_roles where rolname = 'atlas_app_user')
+    union
+    select m.member from pg_auth_members m join membros on m.roleid = membros.roleid
+  )
+  select coalesce(array_agg(distinct r.rolname order by r.rolname), array[]::text[]) into v_papeis
+    from pg_roles r
+   where (r.oid in (select roleid from membros) and r.rolcanlogin)
+      or r.rolname in ('service_role', 'atlas_api');
+  raise notice 'funcoes de formulario concedidas diretamente a: %', array_to_string(v_papeis, ', ');
+
   foreach v_alvo in array array[
     'public.atlas_v2_public_form_definition(text)',
     'public.atlas_v2_submit_public_form(text,uuid,jsonb,jsonb)',
@@ -887,12 +905,10 @@ begin
       raise notice 'funcao % nao existe - pulando.', v_alvo;
       continue;
     end if;
-    execute format('revoke all on function %s from public, atlas_app_user', v_alvo);
-    foreach v_papel in array array['service_role', 'atlas_api'] loop
-      if exists (select 1 from pg_roles where rolname = v_papel) then
-        execute format('grant execute on function %s to %I', v_alvo, v_papel);
-      end if;
+    foreach v_papel in array v_papeis loop
+      execute format('grant execute on function %s to %I', v_alvo, v_papel);
     end loop;
+    execute format('revoke all on function %s from public, atlas_app_user', v_alvo);
   end loop;
 
   foreach v_alvo in array array['public.atlas_v2_form_images', 'public.atlas_v2_backup_options_v243'] loop

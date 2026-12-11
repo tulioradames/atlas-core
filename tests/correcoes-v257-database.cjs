@@ -89,6 +89,15 @@ const migration = 'server/atlas-api/sql/011_correcoes_revisao_2026_12.sql';
   await step('seed', seed);
   await step('ambiente', "set atlas.root_email = 'root@example.test'; set atlas.environment = 'teste';");
   for (const file of chain) await step(file, read(file));
+  // Papel de login do servico de formularios, herdando de atlas_app_user por
+  // um papel intermediario (o caso que a 011 precisa cobrir).
+  await step('papel de formularios', `
+    do $r$ begin
+      if not exists (select 1 from pg_roles where rolname = 'atlas_forms_grupo') then create role atlas_forms_grupo nologin; end if;
+      if not exists (select 1 from pg_roles where rolname = 'atlas_forms_login') then create role atlas_forms_login login; end if;
+    end $r$;
+    grant atlas_app_user to atlas_forms_grupo;
+    grant atlas_forms_grupo to atlas_forms_login;`);
   await step(`${migration} (1a vez)`, read(migration));
   await step(`${migration} (reaplicada)`, read(migration));
 
@@ -101,7 +110,7 @@ const migration = 'server/atlas-api/sql/011_correcoes_revisao_2026_12.sql';
   const checks = await db.exec(read('tests/fixtures/correcoes-v257-sql-checks.sql'));
   const ok = checks.some((result) => (result.rows || []).some((row) => row.resultado === 'CONFERENCIAS 011 OK'));
   if (!ok) throw new Error('As conferencias da 011 nao chegaram ao fim.');
-  console.log('PASS correcoes v257 database: cadeia real + 011 idempotente + conferencias 1,2,3,5,6,7,9,10,12,13');
+  console.log('PASS correcoes v257 database: cadeia real + 011 idempotente + conferencias 1,2,3,5,6,7,7b,9,10,12,13');
   await db.close();
 })().catch((error) => {
   console.error(error);
