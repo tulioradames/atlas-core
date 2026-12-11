@@ -25,6 +25,8 @@
 --      atlas_app_user.
 --   9. Participantes de conversa privada nao podem ser trocados.
 --  10. Formulario publico respeita regras por elemento do publicador.
+--  12. Sai a CHECK antiga atlas_v2_access_rules_single_scope_check, que
+--      recusava regra de acesso por setor/coluna/elemento em producao.
 -- (4 e 8 foram corrigidos no proprio 001_contas_sessoes_atlas.sql.)
 
 begin;
@@ -951,12 +953,48 @@ create trigger atlas_direct_conversations_guard_tg
   for each row execute function public.atlas_direct_conversations_guard();
 
 -- =============================================================================
+-- 12. Regra de acesso por setor/coluna/elemento aceita pelo banco
+-- =============================================================================
+-- A criacao original da tabela deixou a CHECK automatica
+-- atlas_v2_access_rules_single_scope_check (exatamente uma de area/modulo/
+-- quadro). A ATLAS_V2_3_0_ACESSO_POR_OBRA.sql criou a regra nova
+-- atlas_v2_access_rules_single_scope (exatamente uma das seis) mas so removeu
+-- a antiga se ela usasse num_nonnulls, o que nao era o caso: em producao as
+-- duas coexistem e toda regra por setor, coluna ou elemento e recusada.
+-- So sai a antiga se a nova estiver no lugar (senao a tabela ficaria sem
+-- restricao de escopo).
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.atlas_v2_access_rules'::regclass
+      and conname = 'atlas_v2_access_rules_single_scope'
+      and pg_get_constraintdef(oid) ilike '%num_nonnulls%item_id%'
+  ) then
+    raise exception 'atlas_v2_access_rules_single_scope ausente: aplique ATLAS_V2_3_0_ACESSO_POR_OBRA.sql antes.';
+  end if;
+end $$;
+
+alter table public.atlas_v2_access_rules
+  drop constraint if exists atlas_v2_access_rules_single_scope_check;
+
+-- =============================================================================
 -- 11. Conferencias: se algo nao ficou como deveria, a transacao inteira cai
 -- =============================================================================
 do $$
 declare
   v_sobrou text;
 begin
+  -- 12: so a regra de escopo das seis colunas.
+  if not exists (select 1 from pg_constraint
+                 where conrelid = 'public.atlas_v2_access_rules'::regclass
+                   and conname = 'atlas_v2_access_rules_single_scope')
+     or exists (select 1 from pg_constraint
+                where conrelid = 'public.atlas_v2_access_rules'::regclass
+                  and conname = 'atlas_v2_access_rules_single_scope_check') then
+    raise exception 'Escopo de atlas_v2_access_rules ainda recusa setor/coluna/elemento.';
+  end if;
+
   -- 1a: nenhuma funcao de permissao devolve true incondicional a quem ve tudo.
   select string_agg(p.proname, ', ') into v_sobrou
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -1038,7 +1076,7 @@ values (
   '011_correcoes_revisao_2026_12.sql',
   coalesce(nullif(current_setting('atlas.environment', true), ''), 'desconhecido'),
   null,
-  'Revisao 2026-12: visao sem poder em grupo/modulo/area e na escrita; feed filtrado por coluna/elemento; formulario com contexto e regras do publicador; perfil sem e-mail vazio; cadastro sem confirmacao ficticia; objetos de servico fora de atlas_app_user; participantes de conversa imutaveis.'
+  'Revisao 2026-12: visao sem poder em grupo/modulo/area e na escrita; feed filtrado por coluna/elemento; formulario com contexto e regras do publicador; perfil sem e-mail vazio; cadastro sem confirmacao ficticia; objetos de servico fora de atlas_app_user; participantes de conversa imutaveis; regra de acesso por setor/coluna/elemento aceita.'
 )
 on conflict (filename, environment) do update
   set applied_at = now(), notes = excluded.notes;

@@ -61,6 +61,22 @@ conferir('9: gatilho trava participantes', /new\.user_low is distinct from old\.
 conferir('10: definicao lista so o que o publicador edita', /reachable/.test(sql) && /filter \(where reachable\)/.test(sql));
 conferir('10: envio confere elemento e setor do publicador',
   sql.includes("publisher_can_item(f,target_item,'edit')") && sql.includes("publisher_can_item(f,null,'create')"));
+conferir('12: remove a CHECK antiga de escopo (so area/modulo/quadro)',
+  /alter table public\.atlas_v2_access_rules\s+drop constraint if exists atlas_v2_access_rules_single_scope_check;/.test(sql));
+conferir('12: so remove a antiga com a regra das seis colunas no lugar',
+  sql.indexOf("conname = 'atlas_v2_access_rules_single_scope'") > -1
+  && sql.indexOf("conname = 'atlas_v2_access_rules_single_scope'") < sql.indexOf('drop constraint if exists atlas_v2_access_rules_single_scope_check'));
+conferir('12: conferencia final exige single_scope e ausencia de _check',
+  /Escopo de atlas_v2_access_rules ainda recusa/.test(sql));
+const fixture = read('tests/fixtures/correcoes-v257-sql-checks.sql');
+conferir('12: teste de banco nao remove a CHECK por conta propria (prova que a 011 remove)',
+  !fixture.split('\n').filter((line) => !/^\s*--/.test(line)).join('\n').includes('single_scope_check'));
+conferir('12: teste de banco insere regra por setor, coluna e elemento',
+  /access_rules\(user_id,group_id,nivel\)/.test(fixture) && /access_rules\(user_id,column_id,nivel\)/.test(fixture)
+  && /access_rules\(user_id,item_id,nivel\)/.test(fixture));
+const baseline = read('supabase/BASELINE_PRODUCAO.sql');
+conferir('12: BASELINE de producao ainda traz a CHECK antiga (motivo do item 12)',
+  baseline.includes('CONSTRAINT atlas_v2_access_rules_single_scope_check'));
 
 console.log('\nDocumentacao');
 const leiame = read('supabase/README.md');

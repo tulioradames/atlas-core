@@ -27,10 +27,21 @@ insert into public.atlas_v2_columns(id,board_id,nome,tipo) values
 insert into public.atlas_v2_items(id,board_id,group_id,nome,ordem) values
   ('60000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000001','Liberado',0),
   ('60000000-0000-0000-0000-000000000002','30000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000001','Restrito',1);
--- A BASELINE ainda carrega atlas_v2_access_rules_single_scope_check, que so
--- aceita area/modulo/quadro e impede regra por setor/coluna/elemento. Para
--- exercitar o filtro, ela sai so dentro desta transacao.
-alter table public.atlas_v2_access_rules drop constraint if exists atlas_v2_access_rules_single_scope_check;
+-- 12: a BASELINE (producao) traz atlas_v2_access_rules_single_scope_check,
+-- que so aceitava area/modulo/quadro; a 011 a remove. Regras por setor,
+-- coluna e elemento precisam entrar sem nenhum ajuste aqui.
+insert into public.atlas_v2_access_rules(user_id,group_id,nivel) values
+  ('00000000-0000-0000-0000-0000000000b1','40000000-0000-0000-0000-000000000001','viewer');
+do $$
+begin
+  begin
+    insert into public.atlas_v2_access_rules(user_id,board_id,item_id,nivel) values
+      ('00000000-0000-0000-0000-0000000000b1','30000000-0000-0000-0000-000000000001',
+       '60000000-0000-0000-0000-000000000001','viewer');
+    raise exception 'FALHA 12: regra com dois escopos aceita';
+  exception when check_violation then null;
+  end;
+end $$;
 insert into public.atlas_v2_access_rules(user_id,column_id,nivel) values
   ('00000000-0000-0000-0000-0000000000b2','50000000-0000-0000-0000-000000000002','blocked');
 insert into public.atlas_v2_access_rules(user_id,item_id,nivel) values
