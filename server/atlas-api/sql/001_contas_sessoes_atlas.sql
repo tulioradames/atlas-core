@@ -84,6 +84,13 @@ create index if not exists atlas_one_time_codes_lookup_idx
 
 -- Copia contas existentes antes da retirada do provedor antigo. Os IDs sao
 -- preservados para manter atlas_profiles, permissoes, autoria e auditoria.
+-- TODAS as contas antigas sao copiadas, inclusive as sem senha (convite,
+-- login social ou cadastro incompleto): a 002 refaz as chaves estrangeiras de
+-- perfis e autoria para atlas_accounts e falharia se faltasse algum ID. Conta
+-- sem senha entra bloqueada e com hash vazio (o login recusa hash vazio).
+-- Reexecutar e seguro: conta ja copiada NUNCA e sobrescrita, porque a copia
+-- do provedor antigo pode estar desatualizada (senha trocada, e-mail trocado,
+-- bloqueio feito ja no Atlas).
 do $$
 begin
   if to_regclass('auth.users') is not null then
@@ -93,13 +100,15 @@ begin
          confirmation_sent_at, user_metadata, status, created_at, updated_at)
       select
         u.id,
-        lower(u.email),
-        u.encrypted_password,
+        coalesce(nullif(lower(u.email), ''), 'sem-email+' || u.id::text || '@atlas.invalid'),
+        coalesce(nullif(u.encrypted_password, ''), ''),
         u.email_confirmed_at,
         coalesce(u.confirmation_token, ''),
         u.confirmation_sent_at,
         coalesce(u.raw_user_meta_data, '{}'::jsonb),
         case
+          when nullif(u.encrypted_password, '') is null then 'blocked'
+          when nullif(u.email, '') is null then 'blocked'
           when p.status = 'bloqueado' then 'blocked'
           when p.status = 'pendente' then 'pending'
           else 'active'
@@ -108,15 +117,7 @@ begin
         coalesce(u.updated_at, now())
       from auth.users u
       left join public.atlas_profiles p on p.id = u.id
-      where u.email is not null
-        and nullif(u.encrypted_password, '') is not null
-      on conflict (id) do update set
-        email = excluded.email,
-        password_hash = excluded.password_hash,
-        email_confirmed_at = excluded.email_confirmed_at,
-        user_metadata = excluded.user_metadata,
-        status = excluded.status,
-        updated_at = now()
+      on conflict do nothing
     $copy$;
   end if;
 end
