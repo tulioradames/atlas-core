@@ -192,16 +192,20 @@ const comUso = () => [{ id: 'ws1', name: 'A', storageConnectionId: 'c1', modules
 }
 
 // ---------------------------------------------------------------------------
-// 3. A linha da administracao oferece os botoes certos.
+// 3. A administracao mostra so o destino central.
+//
+// Ate a 2.4.x havia uma linha por conexao com botoes desativar/excluir. Desde
+// a V2.5.0 (docs/ARMAZENAMENTO_CENTRAL.md) a tela mostra uma unica linha
+// "Servidor Atlas" e nao oferece mais escolher/excluir provedores por escopo.
+// As acoes continuam ligadas no roteador para conexoes legadas.
 // ---------------------------------------------------------------------------
-console.log('\nBotoes na lista de conexoes');
+console.log('\nArmazenamento na administracao');
 
-const linhaInicio = app.indexOf('      return `<div class="atlas-v2-admin-storage-row">');
-const linhaFim = app.indexOf("    }).join('');", linhaInicio);
-if (linhaInicio < 0 || linhaFim < 0) throw new Error('Nao consegui delimitar linha da lista de conexoes.');
-const LINHA = app.slice(linhaInicio, linhaFim);
-conferir('tem botao de desativar/reativar', /data-action="admin-toggle-storage"/.test(LINHA));
-conferir('o botao de excluir so aparece com uso zero', /usage === 0 \? `<button[^`]*data-action="admin-delete-storage"/.test(LINHA), LINHA.slice(-400));
+const SISTEMA = extrair('  function renderAdminSystem() {', '\n  async function runSystemHealthCheck(', 'renderAdminSystem');
+const LINHA = (SISTEMA.match(/const storageRows = `[^\n]*/) || [''])[0];
+conferir('a linha de armazenamento existe', LINHA.includes('atlas-v2-admin-storage-row'), SISTEMA.slice(0, 400));
+conferir('a linha mostra o destino central', /storageForContext\(/.test(SISTEMA) && /Servidor Atlas/.test(LINHA), LINHA);
+conferir('a linha nao oferece excluir conexao por escopo', !/admin-delete-storage/.test(LINHA), LINHA);
 
 const ROTEADOR = extrair("      'admin-new-storage':", "      'admin-purge-trash'", 'roteador de acoes');
 ['admin-toggle-storage', 'confirm-toggle-storage', 'admin-delete-storage', 'confirm-delete-storage'].forEach((acao) => {

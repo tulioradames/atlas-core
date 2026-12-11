@@ -1,6 +1,6 @@
 {
   "name": "@atlas/api",
-  "version": "2.5.0",
+  "version": "2.5.7",
   "private": true,
   "description": "API propria do Atlas para PostgreSQL, autenticacao e arquivos",
   "main": "src/server.cjs",

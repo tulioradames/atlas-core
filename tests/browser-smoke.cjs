@@ -30,22 +30,13 @@ function testKmz(xml) {
   end.writeUInt32LE(local.length + name.length + compressed.length, 16);
   return Buffer.concat([local, name, compressed, central, name, end]);
 }
-let chromium;
-try {
-  ({ chromium } = require('playwright'));
-} catch (_) {
-  const bundledPlaywright = path.join(
-    process.env.USERPROFILE || '',
-    '.cache',
-    'codex-runtimes',
-    'codex-primary-runtime',
-    'dependencies',
-    'node',
-    'node_modules',
-    'playwright'
-  );
-  ({ chromium } = require(bundledPlaywright));
-}
+// PLAYWRIGHT_PACKAGE aponta para uma instalacao fora do projeto (o CI instala
+// a versao fixada em uma pasta temporaria, sem mexer no lockfile).
+const { chromium } = require(process.env.PLAYWRIGHT_PACKAGE || 'playwright');
+const versaoPacote = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
+// Capturas vao para test-results/ (ignorado no git), nunca para tests/.
+const capturas = path.join(__dirname, '..', 'test-results');
+fs.mkdirSync(capturas, { recursive: true });
 
 (async () => {
   const root = path.resolve(__dirname, '..');
@@ -129,7 +120,7 @@ try {
         await assertNoHorizontalOverflow(page, `${viewport.name}/auth-remoto`);
         if (viewport.name === 'desktop' || viewport.name === 'mobile-390') {
           await page.screenshot({
-            path: path.join(root, 'tests', `smoke-remote-${viewport.name}.png`),
+            path: path.join(capturas, `smoke-remote-${viewport.name}.png`),
             fullPage: false,
           });
         }
@@ -153,7 +144,7 @@ try {
       }
       if (viewport.name === 'desktop' || viewport.name === 'mobile-390') {
         await page.screenshot({
-          path: path.join(root, 'tests', `smoke-${viewport.name}.png`),
+          path: path.join(capturas, `smoke-${viewport.name}.png`),
           fullPage: true,
         });
       }
@@ -202,7 +193,7 @@ try {
           throw new Error('Topico de novidades nao expandiu ao clicar.');
         }
         await page.screenshot({
-          path: path.join(root, 'tests', 'smoke-desktop-home-updates.png'),
+          path: path.join(capturas, 'smoke-desktop-home-updates.png'),
           fullPage: false,
         });
       }
@@ -305,7 +296,7 @@ try {
           throw new Error(`Barra compacta incorreta: ${JSON.stringify(compactToolbar)}`);
         }
         await page.screenshot({
-          path: path.join(root, 'tests', 'smoke-desktop-board-toolbar.png'),
+          path: path.join(capturas, 'smoke-desktop-board-toolbar.png'),
           fullPage: false,
         });
 
@@ -395,7 +386,7 @@ try {
           throw new Error(`Titulo das colunas nao permaneceu fixo no grupo: ${JSON.stringify(stickyPosition)}`);
         }
         await page.screenshot({
-          path: path.join(root, 'tests', 'smoke-desktop-sticky.png'),
+          path: path.join(capturas, 'smoke-desktop-sticky.png'),
           fullPage: false,
         });
         await page.evaluate(() => { document.querySelector('#atlas-v2-workspace-viewport').scrollTop = 0; });
@@ -564,7 +555,7 @@ try {
             throw new Error('Configuração individual de armazenamento ainda aparece.');
         }
         await page.screenshot({
-          path: path.join(root, 'tests', 'smoke-admin-drive.png'),
+          path: path.join(capturas, 'smoke-admin-drive.png'),
           fullPage: false,
         });
       }
@@ -600,7 +591,7 @@ try {
           await assertNoHorizontalOverflow(page, `${viewport.name}/${view}`);
           if (viewport.name === 'mobile-390' && view !== 'table') {
             await page.screenshot({
-              path: path.join(root, 'tests', `smoke-mobile-${view}.png`),
+              path: path.join(capturas, `smoke-mobile-${view}.png`),
               fullPage: false,
             });
           }
@@ -620,7 +611,7 @@ try {
               await page.waitForTimeout(100);
               await assertNoHorizontalOverflow(page, `${viewport.name}/works`);
               await page.screenshot({
-                path: path.join(root, 'tests', 'smoke-mobile-works.png'),
+                path: path.join(capturas, 'smoke-mobile-works.png'),
                 fullPage: false,
               });
             }
@@ -652,12 +643,12 @@ try {
     if (!manualState.text.includes('Recursos da V2.1')) throw new Error('Novidades ausentes do manual.');
     if (manualState.sections < 10) throw new Error('Manual interativo incompleto.');
     await manual.screenshot({
-      path: path.join(root, 'tests', 'smoke-manual.png'),
+      path: path.join(capturas, 'smoke-manual.png'),
       fullPage: false,
     });
     await manual.close();
     if (errors.length) throw new Error(errors.join('\n'));
-    console.log('Atlas V2.5.0 Homologacao: smoke visual aprovado.');
+    console.log(`Atlas V${versaoPacote}: smoke visual aprovado.`);
   } finally {
     await browser.close();
   }

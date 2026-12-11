@@ -1,6 +1,6 @@
 {
   "name": "@atlas/files",
-  "version": "2.5.0",
+  "version": "2.5.7",
   "private": true,
   "main": "server.cjs",
   "scripts": {
