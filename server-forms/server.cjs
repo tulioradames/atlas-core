@@ -3,6 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const net = require('node:net');
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 24 * 1024 * 1024 + 256 * 1024;
@@ -22,12 +23,45 @@ function imageType(bytes) {
   return '';
 }
 
+function normalizeAddress(value) {
+  let text = String(value || '').trim();
+  if (/^::ffff:/i.test(text) && net.isIPv4(text.slice(7))) text = text.slice(7);
+  return text.toLowerCase();
+}
+
+// Proxies cujo X-Forwarded-For e aceito. ATLAS_FORMS_TRUSTED_PROXIES lista os
+// IPs; o antigo ATLAS_FORMS_TRUST_PROXY=1 passa a confiar apenas no loopback.
+function trustedProxyList(options) {
+  const configured = options.trustedProxies ?? process.env.ATLAS_FORMS_TRUSTED_PROXIES ?? '';
+  const list = (Array.isArray(configured) ? configured : String(configured).split(',')).map(normalizeAddress).filter((entry) => net.isIP(entry));
+  const legacy = options.trustProxy ?? process.env.ATLAS_FORMS_TRUST_PROXY === '1';
+  if (legacy) list.push('127.0.0.1', '::1');
+  return new Set(list);
+}
+
+// CF-Connecting-IP (borda Cloudflare) quando presente; X-Forwarded-For somente
+// vindo de proxy confiavel, lido da direita; senao o endereco do socket.
+function clientAddress(req, trustedProxies) {
+  const peer = normalizeAddress(req.socket?.remoteAddress);
+  const cloudflare = normalizeAddress(req.headers['cf-connecting-ip']);
+  if (cloudflare && net.isIP(cloudflare)) return cloudflare;
+  if (peer && trustedProxies.has(peer)) {
+    const chain = String(req.headers['x-forwarded-for'] || '').split(',').map(normalizeAddress).filter(Boolean);
+    for (let index = chain.length - 1; index >= 0; index -= 1) {
+      if (!net.isIP(chain[index])) break;
+      if (!trustedProxies.has(chain[index])) return chain[index];
+    }
+  }
+  return peer || 'desconhecido';
+}
+
 function createFormsServer(options = {}) {
   const databaseUrl = String(options.databaseUrl || process.env.ATLAS_FORMS_DATABASE_URL || '');
   const publicOrigin = String(options.publicOrigin || process.env.ATLAS_FORMS_PUBLIC_ORIGIN || '').replace(/\/+$/, '');
   const filesRoot = path.resolve(options.filesRoot || process.env.ATLAS_FORMS_FILES_ROOT || '/dados/atlas');
   const imageRoot = path.join(filesRoot, 'atlas-form-images');
-  const trustProxy = options.trustProxy ?? process.env.ATLAS_FORMS_TRUST_PROXY === '1';
+  const trustedProxies = trustedProxyList(options);
+  const maxCounters = Number(options.maxCounters) > 0 ? Number(options.maxCounters) : 10000;
   const root = options.root || path.resolve(__dirname, '..');
   const counters = new Map();
   let active = 0;
@@ -94,13 +128,21 @@ function createFormsServer(options = {}) {
   }
   function rate(req, action, max, milliseconds) {
     const now = Date.now();
-    const address = trustProxy ? String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim() : req.socket.remoteAddress;
+    const address = clientAddress(req, trustedProxies);
     const hash = crypto.createHash('sha256').update(String(address)).digest('hex');
     const bucket = `${hash}:${action}`;
-    if (counters.size > 5000) for (const [id, record] of counters) if (record.end <= now) counters.delete(id);
-    if (counters.size > 10000 && !counters.has(bucket)) return false;
     let record = counters.get(bucket);
-    if (!record || record.end <= now) { record = { count: 0, end: now + milliseconds }; counters.set(bucket, record); }
+    if (!record || record.end <= now) {
+      counters.delete(bucket);
+      // Mapa cheio: remove janelas vencidas e, se preciso, as mais antigas,
+      // em vez de recusar todo IP novo.
+      if (counters.size >= maxCounters) {
+        for (const [id, entry] of counters) if (entry.end <= now) counters.delete(id);
+        while (counters.size >= maxCounters) counters.delete(counters.keys().next().value);
+      }
+      record = { count: 0, end: now + milliseconds };
+      counters.set(bucket, record);
+    }
     record.count += 1;
     return record.count <= max;
   }
@@ -251,7 +293,7 @@ function createFormsServer(options = {}) {
   server.atlasClose = () => pool?.end?.();
   return server;
 }
-module.exports = { createFormsServer, imageType, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_IMAGES };
+module.exports = { createFormsServer, imageType, clientAddress, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_IMAGES };
 if (require.main === module) {
   const server = createFormsServer();
   server.listen(Number(process.env.ATLAS_FORMS_PORT || 8788), '0.0.0.0', () => console.log('atlas-formularios 2.5.6.2 pronto'));

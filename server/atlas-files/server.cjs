@@ -32,22 +32,27 @@
  * deliberado: o banco do Atlas ja referencia esses ids, entao nada precisa ser
  * reescrito para o sistema voltar a enxergar os anexos.
  *
- * SOBRE O LINK DIRETO (/f/<id>/<assinatura>)
- * Serve o "abrir original". A assinatura e um HMAC do id: o endereco e
- * impossivel de adivinhar, mas quem tem o link entra - exatamente o mesmo
- * modelo do "qualquer pessoa com o link" do Drive, que e o que esta em uso
- * hoje. NAO e uma protecao por sessao. A visualizacao DENTRO do Atlas nao usa
- * esse caminho: usa a acao 'preview', que exige sessao e passa pelas duas
- * perguntas acima.
+ * SOBRE O LINK DIRETO
+ * Serve o "abrir original". Dois formatos:
+ *   /f/<id>/<assinatura>?exp=<unix>  link com validade, gerado pela acao 'link'
+ *                                    (exige sessao e as duas perguntas acima);
+ *                                    a assinatura cobre id + vencimento.
+ *   /f/<id>/<assinatura>             link legado, sem validade: HMAC so do id.
+ * O link legado continua aceito porque o Atlas guarda esse endereco no banco
+ * (anexos enviados e os arquivos migrados do Drive) - recusar quebraria todos
+ * os anexos existentes. E o modelo "qualquer pessoa com o link" do Drive. Para
+ * desligar, defina ATLAS_LINK_LEGADO=0 depois que o navegador passar a pedir
+ * links pela acao 'link'. Arquivo na lixeira nunca e entregue, em nenhum
+ * formato. A visualizacao DENTRO do Atlas usa a acao 'preview', com sessao.
  */
 
 const http = require('node:http');
-const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { pipeline } = require('node:stream/promises');
 
-const VERSAO = '1.1.2-api-atlas';
+const VERSAO = '1.2.0-api-atlas';
 
 const CONFIG = {
   porta: Number(process.env.ATLAS_PORTA || 8787),
@@ -56,9 +61,13 @@ const CONFIG = {
   basePublica: (process.env.ATLAS_BASE_PUBLICA || '').replace(/\/+$/, ''),
   segredo: process.env.ATLAS_SEGREDO_LINK || '',
   maxMB: Number(process.env.ATLAS_MAX_MB || 30),
-  // Aceita qualquer origem por padrao, como o Apps Script fazia. Definir
-  // ATLAS_ORIGENS restringe a lista.
-  origens: (process.env.ATLAS_ORIGENS || '').split(',').map((v) => v.trim()).filter(Boolean),
+  // Origens do navegador autorizadas a chamar o conector. Sem ATLAS_ORIGENS,
+  // vale somente a origem de ATLAS_BASE_PUBLICA (antes era '*').
+  origens: (process.env.ATLAS_ORIGENS || '').split(',').map((v) => v.trim().replace(/\/+$/, '')).filter(Boolean),
+  // Validade dos links gerados pela acao 'link' (segundos, 60 s a 7 dias).
+  validadeLink: Math.min(7 * 86400, Math.max(60, Number(process.env.ATLAS_LINK_VALIDADE_S || 3600) || 3600)),
+  // Links legados (sem validade) continuam aceitos, salvo ATLAS_LINK_LEGADO=0.
+  aceitarLinkLegado: process.env.ATLAS_LINK_LEGADO !== '0',
 };
 
 for (const obrigatorio of ['apiUrl', 'basePublica', 'segredo']) {
@@ -66,6 +75,11 @@ for (const obrigatorio of ['apiUrl', 'basePublica', 'segredo']) {
     console.error(`[atlas-arquivos] configuracao ausente: ${obrigatorio}`);
     process.exit(1);
   }
+}
+
+if (!CONFIG.origens.length) {
+  try { CONFIG.origens.push(new URL(CONFIG.basePublica).origin); } catch (_) {}
+  console.warn(`[atlas-arquivos] ATLAS_ORIGENS nao definido; CORS liberado apenas para ${CONFIG.origens.join(', ') || '(nenhuma origem)'}`);
 }
 
 const BLOBS = path.join(CONFIG.dados, 'blobs');
@@ -182,8 +196,27 @@ function assinar(id) {
   return crypto.createHmac('sha256', CONFIG.segredo).update(`arquivo:${id}`).digest('hex').slice(0, 32);
 }
 
+function assinarComValidade(id, expira) {
+  return crypto.createHmac('sha256', CONFIG.segredo).update(`arquivo:${id}:${expira}`).digest('hex').slice(0, 32);
+}
+
+// Link legado, sem validade: e o endereco que o Atlas grava no banco no envio.
 function linkDireto(id) {
   return `${CONFIG.basePublica}/arquivos/f/${encodeURIComponent(id)}/${assinar(id)}`;
+}
+
+function linkComValidade(id, segundos = CONFIG.validadeLink) {
+  const expira = Math.floor(Date.now() / 1000) + segundos;
+  return {
+    url: `${CONFIG.basePublica}/arquivos/f/${encodeURIComponent(id)}/${assinarComValidade(id, expira)}?exp=${expira}`,
+    expiresAt: new Date(expira * 1000).toISOString(),
+  };
+}
+
+function mesmaAssinatura(recebida, esperada) {
+  const a = Buffer.from(String(recebida || ''));
+  const b = Buffer.from(String(esperada || ''));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 // ---------------------------------------------------------------------------
@@ -221,7 +254,7 @@ async function chamarRpc(nome, token, corpo) {
 }
 
 const PERMISSAO_DA_ACAO = Object.freeze({
-  testconnection: 'testconnection', upload: 'upload', preview: 'preview',
+  testconnection: 'testconnection', upload: 'upload', preview: 'preview', link: 'preview',
   cleanup: 'upload', delete: 'delete_secure', restore: 'restore_secure', move: 'move',
 });
 
@@ -414,6 +447,7 @@ const acoes = {
     if (!conferirRaiz(meta, corpo)) {
       throw new ErroAtlas('Este arquivo pertence a outro setor.', 403);
     }
+    if (meta?.naLixeira) throw new ErroAtlas('Este arquivo esta na lixeira.', 404);
     let mimeType = String(meta?.mimeType || '').toLowerCase();
     if (!mimeType) mimeType = tipoPorExtensao(meta?.nome || '');
     if (!mimeType.startsWith('image/')) throw new ErroAtlas('Este arquivo nao e uma imagem.');
@@ -434,6 +468,23 @@ const acoes = {
       base64: conteudo.toString('base64'),
       connectorVersion: VERSAO,
     };
+  },
+
+  // Link de "abrir original" com validade. Exige sessao, permissao de previa
+  // no quadro e permissao de leitura no arquivo.
+  async link(corpo) {
+    const token = await autorizarAcao(corpo, 'link');
+    limitarUso(token, 'link', 120);
+    const id = String(corpo.fileId || '').trim();
+    if (!idValido(id)) throw new ErroAtlas('Identificador de arquivo invalido.');
+    await exigirArquivoAutorizado(corpo, id, 'view');
+    const meta = await lerMeta(id);
+    if (!conferirRaiz(meta, corpo)) throw new ErroAtlas('Este arquivo pertence a outro setor.', 403);
+    if (meta?.naLixeira) throw new ErroAtlas('Este arquivo esta na lixeira.', 404);
+    try { await fsp.access(caminhoBlob(id)); } catch (_) {
+      throw new ErroAtlas('Arquivo nao encontrado no armazenamento do servidor.', 404);
+    }
+    return { success: true, fileId: id, ...linkComValidade(id), connectorVersion: VERSAO };
   },
 
   async delete(corpo) { return marcarLixeira(corpo, true, 'delete'); },
@@ -545,11 +596,9 @@ function tipoPorExtensao(nome) {
 // ---------------------------------------------------------------------------
 function cabecalhosCors(req, res) {
   const origem = req.headers.origin || '';
-  if (!CONFIG.origens.length) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-  } else if (CONFIG.origens.includes(origem)) {
+  res.setHeader('Vary', 'Origin');
+  if (origem && CONFIG.origens.includes(origem)) {
     res.setHeader('Access-Control-Allow-Origin', origem);
-    res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -589,9 +638,17 @@ async function entregarArquivo(req, res, id, assinatura) {
   if (!idValido(id)) return responderJson(res, 400, { success: false, error: 'Identificador invalido.' });
   // Comparacao em tempo constante: comparar com === vaza, pelo tempo de
   // resposta, quantos caracteres do inicio da assinatura o atacante acertou.
-  const esperada = Buffer.from(assinar(id));
-  const recebida = Buffer.from(String(assinatura || ''));
-  if (recebida.length !== esperada.length || !crypto.timingSafeEqual(recebida, esperada)) {
+  const parametros = new URL(req.url, 'http://x').searchParams;
+  const expTexto = parametros.get('exp');
+  if (expTexto !== null) {
+    const expira = Number(expTexto);
+    if (!/^\d{1,12}$/.test(expTexto) || !mesmaAssinatura(assinatura, assinarComValidade(id, expira))) {
+      return responderJson(res, 403, { success: false, error: 'Link invalido.' });
+    }
+    if (expira * 1000 < Date.now()) {
+      return responderJson(res, 410, { success: false, error: 'Link vencido. Abra o arquivo novamente pelo Atlas.' });
+    }
+  } else if (!CONFIG.aceitarLinkLegado || !mesmaAssinatura(assinatura, assinar(id))) {
     return responderJson(res, 403, { success: false, error: 'Link invalido.' });
   }
 
@@ -604,22 +661,35 @@ async function entregarArquivo(req, res, id, assinatura) {
   }
 
   const meta = await lerMeta(id);
+  if (meta?.naLixeira) return responderJson(res, 404, { success: false, error: 'Arquivo nao encontrado.' });
   const nome = meta?.nome || id;
   const tipo = meta?.mimeType || tipoPorExtensao(nome);
   // Tudo que nao for imagem ou PDF desce como anexo. Servir um .html ou um
   // .svg com Content-Type proprio seria executar script no dominio do Atlas.
   const embutivel = tipo.startsWith('image/') || tipo === 'application/pdf';
-  const baixar = new URL(req.url, 'http://x').searchParams.get('baixar') === '1';
+  const baixar = parametros.get('baixar') === '1';
 
+  let leitura;
+  try {
+    leitura = await fsp.open(caminho, 'r');
+  } catch (_) {
+    return responderJson(res, 404, { success: false, error: 'Arquivo nao encontrado.' });
+  }
   res.writeHead(200, {
     'Content-Type': embutivel ? tipo : 'application/octet-stream',
     'Content-Length': informacao.size,
     'Content-Disposition': `${embutivel && !baixar ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(nome)}`,
-    'Cache-Control': 'private, max-age=86400',
+    'Cache-Control': expTexto !== null ? 'private, max-age=300' : 'private, max-age=86400',
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'; sandbox",
   });
-  fs.createReadStream(caminho).pipe(res);
+  try {
+    await pipeline(leitura.createReadStream(), res);
+  } catch (erro) {
+    // Cliente que desiste no meio nao e falha do servidor.
+    if (erro?.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('[atlas-arquivos] falha ao entregar arquivo', erro?.message || erro);
+    res.destroy();
+  }
 }
 
 const servidor = http.createServer(async (req, res) => {
@@ -701,7 +771,12 @@ const servidor = http.createServer(async (req, res) => {
     if (!(erro instanceof ErroAtlas)) console.error('[atlas-arquivos]', erro);
     // O Atlas le a chave "error" para mostrar a mensagem ao usuario - mesmo
     // contrato do conector do Drive.
-    return responderJson(res, status, { success: false, error: erro.message || 'Falha inesperada.' });
+    // Erro inesperado: detalhe so no log, nunca na resposta.
+    if (res.headersSent) return res.destroy();
+    return responderJson(res, status, {
+      success: false,
+      error: erro instanceof ErroAtlas ? erro.message : 'Falha inesperada no servidor de arquivos. Tente novamente.',
+    });
   }
 });
 

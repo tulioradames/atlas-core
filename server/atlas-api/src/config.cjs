@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { parseTrustedProxies } = require('./rate-limit.cjs');
 
 function required(name) {
   const value = String(process.env[name] || '').trim();
@@ -24,6 +25,8 @@ function loadConfig() {
     allowedOrigins: new Set(String(process.env.ATLAS_ALLOWED_ORIGINS || '')
       .split(',').map((entry) => entry.trim()).filter(Boolean)),
     sessionDays: integer('ATLAS_SESSION_DAYS', 7, 1, 90),
+    // IPs dos proxies (socket TCP) cujo X-Forwarded-For pode ser confiado.
+    trustedProxies: parseTrustedProxies(process.env.ATLAS_TRUSTED_PROXIES || ''),
     filesRoot,
     help: {
       keyFile: String(process.env.ATLAS_HELP_KEY_FILE || '').trim(),

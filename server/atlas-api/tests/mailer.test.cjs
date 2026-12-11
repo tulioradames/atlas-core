@@ -60,3 +60,10 @@ test('falha SMTP nao revela resposta nem segredo ao navegador', async () => {
 test('erros internos continuam genericos', () => {
   assert.equal(publicError(new Error('secret')).body.error, 'Nao foi possivel concluir.');
 });
+
+test('novo e-mail e escapado no HTML da mensagem', async () => {
+  const state = setup(relay);
+  await state.mailer.sendCode({ to: 'a@example.test', code: '123456', purpose: 'email_change', newEmail: '<img src=x onerror=alert(1)>@x.test' });
+  assert.doesNotMatch(state.message().html, /<img/);
+  assert.match(state.message().html, /&lt;img/);
+});

@@ -1,12 +1,13 @@
 'use strict';
 const fs = require('node:fs/promises');
 const { readJson, sendJson } = require('./security.cjs');
-const { fileLocation } = require('./storage.cjs');
+const { fileLocation, deliveryHeaders } = require('./storage.cjs');
+const { createRateLimiter } = require('./rate-limit.cjs');
 const uuid = value => /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(String(value || ''));
 const problem = (text, status = 400) => Object.assign(new Error(text), { status });
 
 function createSocial(database, config) {
-  const rates = new Map();
+  const rates = createRateLimiter({ maxEntries: 10000 });
   async function run(userId, callback) {
     return database.transaction(async client => {
       const active = await client.query('select public.atlas_v2_is_active_user() as active');
@@ -86,11 +87,7 @@ function createSocial(database, config) {
         const text = String(body.text || '').trim();
         const paths = Array.isArray(body.files) ? body.files : [];
         if ((!text && !paths.length) || text.length>8000 || paths.length>5 || !uuid(body.clientId)) throw problem('Mensagem invalida.');
-        const now = Date.now();
-        if (rates.size > 5000) for (const [key,value] of rates) if (value.until<now) rates.delete(key);
-        const rate = rates.get(userId);
-        if (rate?.until>now && rate.count>=30) throw problem('Aguarde um minuto antes de enviar mais mensagens.',429);
-        rates.set(userId,rate?.until>now ? { ...rate,count:rate.count+1 } : { count:1,until:now+60000 });
+        if (!rates.hit(`mensagem:${userId}`,30,60000)) throw problem('Aguarde um minuto antes de enviar mais mensagens.',429);
         const files = [];
         for (const objectPath of paths) {
           if (typeof objectPath !== 'string' || !objectPath.startsWith(`${id}/${userId}/`)) throw problem('Anexo invalido.',403);
@@ -118,7 +115,8 @@ function createSocial(database, config) {
       if (!file) throw problem('Arquivo indisponivel.',404);
       await run(userId, client=>conversation(client,file.object_path.split('/')[0]));
       const bytes = await fs.readFile(fileLocation(config.filesRoot,'atlas-direct',file.object_path));
-      res.writeHead(200,{ 'Content-Type':file.mime_type,'Content-Disposition':'attachment','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Length':bytes.length });
+      const delivery = deliveryHeaders(file.mime_type,file.object_path);
+      res.writeHead(200,{ ...delivery,'Content-Disposition':delivery['Content-Disposition'].replace(/^inline/,'attachment'),'Cache-Control':'no-store','Content-Length':bytes.length });
       return res.end(bytes);
     }
     throw problem('Endereco nao encontrado.',404);
