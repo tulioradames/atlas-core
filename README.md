@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/portfolio-banner.svg" alt="Atlas Core — Gestão operacional, automação e redes" width="100%"></p>
 
-![Versão](https://img.shields.io/badge/versão-2.5.6.2-7c3aed)
+![Versão](https://img.shields.io/badge/versão-2.5.7-7c3aed)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
@@ -39,6 +39,13 @@ flowchart LR
 **Explore:** [Manual do usuário](manual.html) · [Segurança](SECURITY.md) · [Testes](tests/) · [Automação de qualidade](.github/workflows/quality.yml)
 
 ## Documentação técnica e histórico de versões
+
+## Novidades da V2.5.7
+
+- Correções da revisão de dezembro/2026.
+
+Em instalações existentes, aplique `server/atlas-api/sql/011_correcoes_revisao_2026_12.sql`
+(último passo da ordem em [Configuração](#configuração)).
 
 ## Novidades da V2.5.6.2
 

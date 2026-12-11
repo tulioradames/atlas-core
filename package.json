@@ -1,8 +1,8 @@
 {
   "name": "atlas-core",
-  "version": "2.5.6.2",
+  "version": "2.5.7",
   "private": true,
-  "description": "Atlas V2.5.6.2 Oficial - formularios de elementos e subelementos",
+  "description": "Atlas V2.5.7 Oficial - correcoes da revisao de dezembro/2026",
   "scripts": {
     "check:js": "node tests/check-syntax.cjs",
     "test": "node tests/static-audit.cjs",

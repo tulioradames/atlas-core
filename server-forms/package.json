@@ -1,6 +1,6 @@
 {
   "name": "@atlas/formularios",
-  "version": "2.5.6.2",
+  "version": "2.5.7",
   "private": true,
   "main": "server.cjs",
   "scripts": {
