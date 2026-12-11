@@ -26,11 +26,11 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       version: 'V2.5.7 Oficial',
       date: '2026-12-11',
       notes: [
-        'Segurança: código de recuperação de senha com limite real de tentativas, envio de arquivos mais restrito e permissões de "ver todos os quadros" sem poder de edição.',
-        'Duplicar um elemento não leva mais os anexos do original, e excluir a cópia não apaga os arquivos do original no Drive.',
-        'Alterações que falham por falta de conexão são reenviadas sozinhas e avisadas ao fechar a aba.',
-        'Calendário, importação de números com vírgula, KMZ com tipo principal e fórmulas em tempo real corrigidos.',
-        'Confirmação antes de remover anexo, excluir coluna ou fechar formulário preenchido; textos com acentuação revisada.',
+        'Uploads protegidos: código de recuperação de senha com limite real de tentativas, envio de arquivos mais restrito e "ver todos os quadros" sem poder de edição.',
+        'Lixeira confiável: duplicar um elemento não leva mais os anexos do original, e excluir a cópia não apaga os arquivos do original no Drive.',
+        'Sincronização robusta: alterações que falham por falta de conexão são reenviadas sozinhas e avisadas ao fechar a aba.',
+        'Cálculo ao vivo: fórmulas recalculam com alterações em tempo real; calendário, números com vírgula e KMZ com tipo principal corrigidos.',
+        'Interface: confirmação antes de remover anexo, excluir coluna ou fechar formulário preenchido; textos com acentuação revisada.',
       ],
     },
     {
