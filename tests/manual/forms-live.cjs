@@ -2,8 +2,9 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-let chromium;
-try{({chromium}=require('playwright'));}catch(_){({chromium}=require(path.join(process.env.USERPROFILE,'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')));}
+// PLAYWRIGHT_PACKAGE aponta para uma instalacao fora do projeto, como em
+// tests/browser-smoke.cjs; sem ela, vale o pacote 'playwright' resolvido.
+const { chromium } = require(process.env.PLAYWRIGHT_PACKAGE || 'playwright');
 (async()=>{
   const target=process.env.ATLAS_PUBLIC_FORM_TEST_URL;
   const appTarget=process.env.ATLAS_BROWSER_TARGET;
