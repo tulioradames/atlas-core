@@ -695,6 +695,12 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     imageViewer: null,
     imageViewerGesture: null,
     secureImagePreviews: new Map(),
+    // Links com validade do servidor de arquivos (ver hydrateFreshFileLinks).
+    freshFileLinks: new Map(),
+    freshFileLinkQueue: new Map(),
+    freshFileLinkTimer: null,
+    freshFileLinkObserver: null,
+    freshFileLinkMutation: null,
     // Fila da previa segura de imagem (ver enqueueSecureImagePreview).
     imagePreviewQueue: [],
     imagePreviewActive: 0,
@@ -5081,6 +5087,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       document.addEventListener('dragend', handleDragEnd);
       document.addEventListener('keydown', handleKeydown);
       document.addEventListener('error', handleImageLoadError, true);
+      watchFreshFileLinks();
       window.addEventListener('resize', handleResize);
       window.addEventListener('beforeunload', handleBeforeUnload);
       window.addEventListener('online', () => {
@@ -9381,7 +9388,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
         // do Google falharem (arquivo privado do setor). O loading="lazy" ja faz
         // a preguica por viewport: imagem fora da tela nem tenta carregar, entao
         // nao entra na fila e nao gasta cota do conector.
-        return `<button type="button" data-action="open-attachment-viewer" data-item-id="${attr(itemEntry.id)}" data-column-id="${attr(columnEntry.id)}" data-image-index="${index}" title="Abrir ${attr(entry.name || `imagem ${index + 1}`)}"><img src="${attr(source.src)}" data-image-fallbacks="${attr(source.fallbacks)}" data-preview-file-id="${attr(entry.fileId || '')}" data-preview-connection-id="${attr(entry.storageConnectionId || '')}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></button>`;
+        return `<button type="button" data-action="open-attachment-viewer" data-item-id="${attr(itemEntry.id)}" data-column-id="${attr(columnEntry.id)}" data-image-index="${index}" title="Abrir ${attr(entry.name || `imagem ${index + 1}`)}"><img src="${attr(source.src)}" data-image-fallbacks="${attr(source.fallbacks)}"${source.attrs} data-preview-file-id="${attr(entry.fileId || '')}" data-preview-connection-id="${attr(entry.storageConnectionId || '')}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></button>`;
       }).join('');
       const remaining = images.length > 3 ? `<button class="atlas-v2-image-more" type="button" data-action="open-attachment-viewer" data-item-id="${attr(itemEntry.id)}" data-column-id="${attr(columnEntry.id)}" data-image-index="3" title="Ver todas">+${images.length - 3}</button>` : '';
       return `<div class="atlas-v2-image-cell">${previews}${remaining}${runtime.fieldMode && window.innerWidth <= 820 ? `<label title="Fotografar agora"><i data-lucide="camera"></i><input type="file" accept="image/*" capture="environment" ${common} hidden></label>` : ''}<label title="Adicionar imagens da galeria"><i data-lucide="plus"></i><input type="file" accept="image/*" multiple ${common} hidden></label>${images.length ? `<span>${images.length}</span>` : '<small>Imagens</small>'}</div>`;
@@ -9440,10 +9447,190 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
 
   function imageElementAttributes(entry, size = 1600) {
     const candidates = imageUrlCandidates(entry, size);
+    const fresh = freshFileLinkSource(candidates[0], entry?.storageConnectionId);
+    if (fresh) {
+      // Arquivo do servidor de arquivos: o endereco gravado e o link legado,
+      // sem validade. A imagem nasce com o link com validade do cache ou com
+      // um marcador transparente, e hydrateFreshFileLinks troca pelo link
+      // pedido em lote quando ela aparece na tela.
+      return {
+        src: fresh.src,
+        fallbacks: JSON.stringify(candidates.slice(1).filter((url) => !atlasFilesLegacyLinkId(url))),
+        attrs: fresh.attrs,
+      };
+    }
     return {
       src: candidates[0] || '',
       fallbacks: JSON.stringify(candidates.slice(1)),
+      attrs: '',
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Links com validade do servidor de arquivos
+  //
+  // view_url/thumbnail_url guardam o link legado /arquivos/f/<id>/<assinatura>,
+  // que nao vence. Para nao depender dele no uso normal, miniaturas, imagem do
+  // visualizador e iframe de PDF pedem links com validade pela acao 'links' do
+  // conector: em lote (ate 100 por pedido), so para o que entrou na tela, com
+  // cache por arquivo ate pouco antes de vencer e novo pedido se o link falhar.
+  // Conector antigo (sem 'links'): usa o link gravado, como antes.
+  // ---------------------------------------------------------------------------
+  const FRESH_LINK_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const FRESH_LINK_MARGIN_MS = 5 * 60 * 1000;
+  const FRESH_LINK_BATCH = 100;
+
+  function freshLinkConnection(connectionId) {
+    const connection = storageConnection(connectionId) || storageForContext(findBoard());
+    if (!connection?.appScriptUrl || storageType(connection) !== 'local' || connection.status === 'disabled') return null;
+    return connection;
+  }
+
+  function cachedFreshFileLink(fileId) {
+    const cached = runtime.freshFileLinks.get(fileId);
+    if (!cached) return '';
+    if (cached.expiresAt - FRESH_LINK_MARGIN_MS > Date.now()) return cached.url;
+    runtime.freshFileLinks.delete(fileId);
+    return '';
+  }
+
+  // Atributos de um elemento (img/iframe) que deve usar link com validade.
+  function freshFileLinkSource(storedUrl, connectionId, placeholder = FRESH_LINK_PLACEHOLDER) {
+    const fileId = atlasFilesLegacyLinkId(storedUrl);
+    if (!fileId || !runtime.authClient || !runtime.remoteMode) return null;
+    const connection = freshLinkConnection(connectionId);
+    if (!connection) return null;
+    const cached = cachedFreshFileLink(fileId);
+    return {
+      src: cached || placeholder,
+      attrs: ` data-atlas-file-link="${attr(fileId)}" data-atlas-file-connection="${attr(connection.id)}" data-atlas-file-legacy="${attr(storedUrl)}"${cached ? ' data-atlas-file-link-state="ok"' : ''}`,
+    };
+  }
+
+  function applyFreshFileLink(element, url) {
+    element.dataset.atlasFileLinkState = 'ok';
+    if (element.getAttribute('src') !== url) element.setAttribute('src', url);
+  }
+
+  async function requestFreshFileLinks(connectionId, fileIds) {
+    const connection = freshLinkConnection(connectionId);
+    if (!connection) throw new Error('Conexão de armazenamento indisponível.');
+    const result = await callDriveConnector(connection, findBoard()?.board?.id, { action: 'links', fileIds });
+    const links = result?.links && typeof result.links === 'object' ? result.links : {};
+    Object.entries(links).forEach(([fileId, link]) => {
+      const expiresAt = Date.parse(link?.expiresAt || '');
+      if (/^https?:\/\//i.test(String(link?.url || '')) && Number.isFinite(expiresAt)) {
+        runtime.freshFileLinks.set(fileId, { url: String(link.url), expiresAt });
+      }
+    });
+    return links;
+  }
+
+  function flushFreshFileLinkQueue() {
+    runtime.freshFileLinkTimer = null;
+    const pendentes = [...runtime.freshFileLinkQueue.entries()];
+    runtime.freshFileLinkQueue.clear();
+    const porConexao = new Map();
+    pendentes.forEach(([fileId, job]) => {
+      if (!porConexao.has(job.connectionId)) porConexao.set(job.connectionId, new Map());
+      porConexao.get(job.connectionId).set(fileId, job.elements);
+    });
+    porConexao.forEach((arquivos, connectionId) => {
+      const ids = [...arquivos.keys()];
+      for (let start = 0; start < ids.length; start += FRESH_LINK_BATCH) {
+        const lote = ids.slice(start, start + FRESH_LINK_BATCH);
+        requestFreshFileLinks(connectionId, lote)
+          .then(() => {
+            lote.forEach((fileId) => {
+              const url = cachedFreshFileLink(fileId);
+              arquivos.get(fileId).forEach((element) => {
+                if (!element.isConnected) return;
+                if (url) applyFreshFileLink(element, url);
+                else freshFileLinkUnavailable(element);
+              });
+            });
+          })
+          .catch((error) => {
+            // Conector anterior a acao 'links': segue o link gravado.
+            const antigo = /acao desconhecida/i.test(String(error?.message || ''));
+            lote.forEach((fileId) => arquivos.get(fileId).forEach((element) => {
+              if (!element.isConnected) return;
+              if (antigo && element.dataset.atlasFileLegacy) {
+                element.dataset.atlasFileLinkState = 'legado';
+                element.setAttribute('src', element.dataset.atlasFileLegacy);
+              } else {
+                freshFileLinkUnavailable(element);
+              }
+            }));
+            if (!antigo) console.warn('Atlas V2: links do servidor de arquivos indisponíveis.', error);
+          });
+      }
+    });
+  }
+
+  function freshFileLinkUnavailable(element) {
+    element.dataset.atlasFileLinkState = 'falhou';
+    if (element instanceof HTMLImageElement) {
+      element.classList.add('is-broken');
+      element.closest('.atlas-v2-image-stage, .atlas-v2-image-cell')?.classList.add('has-broken-image');
+    }
+  }
+
+  function queueFreshFileLink(element) {
+    const fileId = element.dataset.atlasFileLink;
+    if (!fileId || element.dataset.atlasFileLinkState === 'pendente') return;
+    const cached = cachedFreshFileLink(fileId);
+    if (cached) { applyFreshFileLink(element, cached); return; }
+    element.dataset.atlasFileLinkState = 'pendente';
+    const job = runtime.freshFileLinkQueue.get(fileId) || { connectionId: element.dataset.atlasFileConnection || '', elements: [] };
+    job.elements.push(element);
+    runtime.freshFileLinkQueue.set(fileId, job);
+    if (!runtime.freshFileLinkTimer) runtime.freshFileLinkTimer = setTimeout(flushFreshFileLinkQueue, 40);
+  }
+
+  // Procura elementos que ainda esperam link. Miniaturas so entram na fila
+  // quando aparecem na tela; iframe (visualizador) entra na hora.
+  function hydrateFreshFileLinks(root = document) {
+    const elements = root.querySelectorAll?.('[data-atlas-file-link]:not([data-atlas-file-link-state])') || [];
+    if (!elements.length) return;
+    if (!runtime.freshFileLinkObserver && typeof IntersectionObserver === 'function') {
+      runtime.freshFileLinkObserver = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          runtime.freshFileLinkObserver.unobserve(entry.target);
+          queueFreshFileLink(entry.target);
+        });
+      }, { rootMargin: '200px' });
+    }
+    elements.forEach((element) => {
+      element.dataset.atlasFileLinkState = 'aguardando';
+      if (element instanceof HTMLImageElement && runtime.freshFileLinkObserver) runtime.freshFileLinkObserver.observe(element);
+      else queueFreshFileLink(element);
+    });
+  }
+
+  // Toda renderizacao passa por aqui sem precisar lembrar de chamar nada.
+  function watchFreshFileLinks() {
+    if (runtime.freshFileLinkMutation || typeof MutationObserver !== 'function' || !document.body) return;
+    let agendado = false;
+    runtime.freshFileLinkMutation = new MutationObserver(() => {
+      if (agendado) return;
+      agendado = true;
+      requestAnimationFrame(() => { agendado = false; hydrateFreshFileLinks(document); });
+    });
+    runtime.freshFileLinkMutation.observe(document.body, { childList: true, subtree: true });
+    hydrateFreshFileLinks(document);
+  }
+
+  // Link vencido (410) ou recusado: descarta o cache e pede de novo uma vez.
+  function retryFreshFileLink(image) {
+    const fileId = image?.dataset?.atlasFileLink;
+    if (!fileId || image.dataset.atlasFileLinkState !== 'ok' || image.dataset.atlasFileLinkRetried === '1') return false;
+    image.dataset.atlasFileLinkRetried = '1';
+    runtime.freshFileLinks.delete(fileId);
+    delete image.dataset.atlasFileLinkState;
+    queueFreshFileLink(image);
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -9600,6 +9787,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   function handleImageLoadError(event) {
     const image = event.target;
     if (!(image instanceof HTMLImageElement) || !image.hasAttribute('data-image-fallbacks')) return;
+    if (retryFreshFileLink(image)) return;
     let fallbacks = [];
     try { fallbacks = JSON.parse(image.dataset.imageFallbacks || '[]'); } catch (_) { fallbacks = []; }
     const next = fallbacks.shift();
@@ -10458,10 +10646,14 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     const imageLike = column?.type === 'image' || mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(entry?.name || '');
     if (imageLike) {
       const source = imageElementAttributes(entry, 2200);
-      return `<img class="atlas-v2-viewer-image" src="${attr(source.src)}" data-viewer-file-id="${attr(entry.fileId || '')}" data-image-fallbacks="${attr(source.fallbacks)}" alt="${attr(entry.name || 'Imagem anexada')}" decoding="async" referrerpolicy="no-referrer">`;
+      return `<img class="atlas-v2-viewer-image" src="${attr(source.src)}"${source.attrs} data-viewer-file-id="${attr(entry.fileId || '')}" data-image-fallbacks="${attr(source.fallbacks)}" alt="${attr(entry.name || 'Imagem anexada')}" decoding="async" referrerpolicy="no-referrer">`;
     }
     const previewUrl = entry?.dataUrl
       || (entry?.fileId ? `https://drive.google.com/file/d/${encodeURIComponent(entry.fileId)}/preview` : entry?.viewUrl || entry?.url || '');
+    const freshFrame = entry?.dataUrl || mimeType !== 'application/pdf' ? null : freshFileLinkSource(previewUrl, entry?.storageConnectionId, 'about:blank');
+    if (freshFrame) {
+      return `<iframe src="${attr(freshFrame.src)}"${freshFrame.attrs} title="${attr(entry.name || 'Visualização do arquivo')}" loading="lazy" referrerpolicy="no-referrer"></iframe>`;
+    }
     if (previewUrl && (mimeType === 'application/pdf' || entry?.fileId)) {
       return `<iframe src="${attr(previewUrl)}" title="${attr(entry.name || 'Visualização do arquivo')}" loading="lazy" referrerpolicy="no-referrer"></iframe>`;
     }

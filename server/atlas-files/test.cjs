@@ -112,6 +112,19 @@ const crypto = require('node:crypto');
     assert.equal((await call('preview', { fileId: rootId, connectionId: 'antiga', rootFolderId: 'outra' })).status, 403, 'API sem a raiz: vale o valor antigo');
     assert.equal((await call('preview', { fileId: rootId, connectionId: 'antiga', rootFolderId: 'raiz-real' })).status, 200);
     console.log('PASS: raiz do setor confirmada pela API, conexao recriada/reconfigurada e API antiga');
+
+    // Links em lote: so os permitidos, fora da lixeira e do mesmo setor.
+    const batch = await call('links', { fileIds: [imageId, rootId, 'naoexiste123', '../x'] });
+    assert.equal(batch.status, 200, JSON.stringify(batch));
+    assert.deepEqual(Object.keys(batch.body.links).sort(), [imageId, rootId].sort());
+    assert.match(batch.body.links[imageId].url, /\?exp=\d+$/);
+    assert.ok(Date.parse(batch.body.links[imageId].expiresAt) > Date.now());
+    assert.equal((await fetch(batch.body.links[imageId].url)).status, 200);
+    assert.deepEqual(Object.keys((await call('links', { fileIds: [rootId], connectionId: 'outra', rootFolderId: 'raiz-real' })).body.links), []);
+    assert.equal((await call('delete', { fileIds: [imageId] })).status, 200);
+    assert.deepEqual(Object.keys((await call('links', { fileIds: [imageId] })).body.links), [], 'lixeira fica de fora');
+    assert.equal((await call('links', { fileIds: Array.from({ length: 101 }, (_, i) => `arquivo${i}`) })).status, 400);
+    console.log('PASS: links com validade em lote');
   } finally {
     child.kill();
     await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));

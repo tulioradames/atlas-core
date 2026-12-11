@@ -46,9 +46,14 @@
  *     navegador nem guarda o fileId (normalizeImageEntries so aceita id do
  *     Google), entao nao ha como cair na acao 'preview';
  *   - PDF e demais tipos abertos em iframe no visualizador.
- * "Abrir original" e "Baixar" ja pedem um link com validade pela acao 'link'
- * no clique (js/v2.js, openFreshOriginalLink). So defina ATLAS_LINK_LEGADO=0
- * quando as miniaturas tambem deixarem de usar o endereco gravado. Arquivo na
+ * Desde a 2.5.7 o navegador nao usa mais o endereco gravado: miniaturas,
+ * imagem do visualizador e PDF pedem links com validade em lote (acao
+ * 'links'), e "Abrir original"/"Baixar" pela acao 'link' (js/v2.js,
+ * hydrateFreshFileLinks e openFreshOriginalLink). O legado continua LIGADO
+ * por padrao por causa de navegadores ainda na versao anterior (cache do
+ * service worker) e de enderecos copiados para fora do Atlas. Para desligar:
+ * publique o frontend, espere todos recarregarem (ex.: uma semana ou o fim das
+ * sessoes, ATLAS_SESSION_DAYS) e defina ATLAS_LINK_LEGADO=0. Arquivo na
  * lixeira nunca e entregue, em nenhum formato.
  */
 
@@ -263,7 +268,7 @@ async function chamarRpc(nome, token, corpo) {
 }
 
 const PERMISSAO_DA_ACAO = Object.freeze({
-  testconnection: 'testconnection', upload: 'upload', preview: 'preview', link: 'preview',
+  testconnection: 'testconnection', upload: 'upload', preview: 'preview', link: 'preview', links: 'preview',
   cleanup: 'upload', delete: 'delete_secure', restore: 'restore_secure', move: 'move',
 });
 
@@ -521,6 +526,27 @@ const acoes = {
       throw new ErroAtlas('Arquivo nao encontrado no armazenamento do servidor.', 404);
     }
     return { success: true, fileId: id, ...linkComValidade(id), connectorVersion: VERSAO };
+  },
+
+  // Varios links com validade de uma vez (miniaturas e visualizador do Atlas):
+  // uma autorizacao e um filtro por pedido, ate 100 arquivos. Arquivo sem
+  // permissao, de outro setor, na lixeira ou ausente simplesmente nao volta.
+  async links(corpo) {
+    const token = await autorizarAcao(corpo, 'links');
+    limitarUso(token, 'links', 60);
+    const pedidos = idsPedidos(corpo);
+    if (pedidos.length > 100) throw new ErroAtlas('Peca no maximo 100 links por vez.');
+    const ids = pedidos.filter(idValido);
+    const permitidos = await arquivosAutorizados(corpo, ids, 'view');
+    const links = {};
+    for (const id of ids) {
+      if (!permitidos.has(id)) continue;
+      const meta = await lerMeta(id);
+      if (!conferirRaiz(meta, corpo) || meta?.naLixeira) continue;
+      try { await fsp.access(caminhoBlob(id)); } catch (_) { continue; }
+      links[id] = linkComValidade(id);
+    }
+    return { success: true, links, connectorVersion: VERSAO };
   },
 
   async delete(corpo) { return marcarLixeira(corpo, true, 'delete'); },

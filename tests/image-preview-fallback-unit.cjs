@@ -51,6 +51,9 @@ function extrair(inicioMarcador, fimMarcador, rotulo) {
   let enfileirou = 0;
   let enqueueRetorno = true;
   const enqueueSecureImagePreview = () => { enfileirou += 1; return enqueueRetorno; };
+  // Link com validade do servidor de arquivos: so imagem marcada com
+  // data-atlas-file-link tenta de novo; as demais seguem os fallbacks.
+  const retryFreshFileLink = (image) => Boolean(image.dataset.atlasFileLink);
   // eslint-disable-next-line no-eval
   eval(HANDLER);
 
