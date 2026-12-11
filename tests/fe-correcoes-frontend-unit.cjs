@@ -162,4 +162,52 @@ function build(names, deps = {}, exportName = names[names.length - 1]) {
   assert(/response\.ok && isAppShell/.test(sw));
 }
 
+// 11. Abrir original / Baixar: link legado do servidor de arquivos vira link
+// com validade pedido na hora (acao 'link'); falha de permissao nao cai no legado.
+{
+  const legacyId = build(['atlasFilesLegacyLinkId']);
+  assert.equal(legacyId('https://atlas.example/arquivos/f/0123456789abcdef0123456789abcdef/0123456789abcdef0123456789abcdef'), '0123456789abcdef0123456789abcdef');
+  assert.equal(legacyId('https://atlas.example/arquivos/f/abc123/0123456789abcdef0123456789abcdef?exp=999'), '');
+  assert.equal(legacyId('https://drive.google.com/file/d/abc/view'), '');
+  assert.equal(legacyId(''), '');
+
+  async function run({ result, error, connection = { id: 'c1', appScriptUrl: 'https://atlas.example/arquivos/conector', type: 'local' }, download = false }) {
+    const opened = [];
+    const popup = { closed: false, location: { href: '' }, close() { this.closed = true; } };
+    const calls = [];
+    const toasts = [];
+    const open = build(['atlasFilesLegacyLinkId', 'openFreshOriginalLink'], {
+      viewerAttachment: () => ({ entry: { storageConnectionId: 'c1' }, context: { board: { id: 'b1' } } }),
+      storageConnection: () => connection,
+      storageForContext: () => null,
+      storageType: (value) => value?.type || 'drive',
+      runtime: { authClient: {} },
+      window: { open: (url, ...rest) => { opened.push([url, ...rest]); return url === '' ? popup : null; } },
+      callDriveConnector: async (_c, boardId, payload) => { calls.push({ boardId, ...payload }); if (error) throw new Error(error); return result; },
+      toast: (message, isError) => toasts.push([message, isError]),
+    }, 'openFreshOriginalLink');
+    const stored = 'https://atlas.example/arquivos/f/abcdef123456/0123456789abcdef0123456789abcdef';
+    await open({ getAttribute: () => stored, dataset: download ? { download: '1' } : {} });
+    return { opened, popup, calls, toasts, stored };
+  }
+  (async () => {
+    const ok = await run({ result: { success: true, url: 'https://atlas.example/arquivos/f/abcdef123456/sig?exp=1' } });
+    assert.deepEqual(ok.calls, [{ boardId: 'b1', action: 'link', fileId: 'abcdef123456' }]);
+    assert.equal(ok.popup.location.href, 'https://atlas.example/arquivos/f/abcdef123456/sig?exp=1');
+    const dl = await run({ result: { success: true, url: 'https://atlas.example/arquivos/f/abcdef123456/sig?exp=1' }, download: true });
+    assert.equal(dl.popup.location.href, 'https://atlas.example/arquivos/f/abcdef123456/sig?exp=1&baixar=1');
+    const antigo = await run({ error: 'Acao desconhecida: link' });
+    assert.equal(antigo.popup.location.href, antigo.stored, 'servico sem a acao link: usa o link gravado');
+    const negado = await run({ error: 'Seu usuario nao possui permissao sobre este arquivo.' });
+    assert.equal(negado.popup.closed, true);
+    assert.equal(negado.popup.location.href, '', 'sem permissao nao cai no link legado');
+    assert.equal(negado.toasts.length, 1);
+    const drive = await run({ connection: { id: 'c1', appScriptUrl: 'https://script.google.com/x', type: 'drive' } });
+    assert.equal(drive.calls.length, 0);
+    assert.equal(drive.opened[0][0], drive.stored);
+  })().catch((error) => { console.error(error); process.exit(1); });
+  assert(/data-action="viewer-open-original"/.test(app), 'Abrir original sem pedido de link com validade.');
+  assert(/'viewer-open-original': \(\) => \{ event\.preventDefault\(\); void openFreshOriginalLink\(target\); \}/.test(app));
+}
+
 console.log('PASS correções de frontend: anexos em cópias, sync pendente, importação, fórmulas, calendário, confirmações e service worker');

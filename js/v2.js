@@ -10573,10 +10573,50 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     const root = document.getElementById('atlas-v2-overlay-root');
     rememberOverlayFocus();
     const historyPanel = attachmentHistoryMarkup(data);
-    root.innerHTML = `<div class="atlas-v2-overlay atlas-v2-image-overlay" data-action="overlay-backdrop"><section class="atlas-v2-image-viewer ${historyPanel ? 'has-history' : ''}" role="dialog" aria-modal="true" aria-label="Visualizador de anexos"><header><span><strong>${escapeHtml(entry.name || 'Arquivo')}</strong><small>${runtime.imageViewer.index + 1} de ${attachments.length}</small></span>${imageControls}<button type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-image-stage atlas-v2-attachment-stage ${imageLike ? 'is-image' : ''}"><button type="button" data-action="viewer-previous" title="Arquivo anterior" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button><div class="atlas-v2-viewer-media">${attachmentPreviewMarkup(entry, column)}</div><button type="button" data-action="viewer-next" title="Próximo arquivo" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button></div><footer><span>${escapeHtml(attachmentStorageLabel(entry, data.context))}</span>${entry.viewUrl ? `<a class="atlas-v2-button atlas-v2-button-quiet" href="${attr(entry.viewUrl)}" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>Abrir original</a>` : ''}${hasPermission('edit', data.context) ? '<button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="viewer-remove"><i data-lucide="trash-2"></i>Remover</button>' : ''}</footer></section>${historyPanel}</div>`;
+    root.innerHTML = `<div class="atlas-v2-overlay atlas-v2-image-overlay" data-action="overlay-backdrop"><section class="atlas-v2-image-viewer ${historyPanel ? 'has-history' : ''}" role="dialog" aria-modal="true" aria-label="Visualizador de anexos"><header><span><strong>${escapeHtml(entry.name || 'Arquivo')}</strong><small>${runtime.imageViewer.index + 1} de ${attachments.length}</small></span>${imageControls}<button type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-image-stage atlas-v2-attachment-stage ${imageLike ? 'is-image' : ''}"><button type="button" data-action="viewer-previous" title="Arquivo anterior" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button><div class="atlas-v2-viewer-media">${attachmentPreviewMarkup(entry, column)}</div><button type="button" data-action="viewer-next" title="Próximo arquivo" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button></div><footer><span>${escapeHtml(attachmentStorageLabel(entry, data.context))}</span>${entry.viewUrl ? `<a class="atlas-v2-button atlas-v2-button-quiet" href="${attr(entry.viewUrl)}" target="_blank" rel="noopener noreferrer"${atlasFilesLegacyLinkId(entry.viewUrl) ? ' data-action="viewer-open-original"' : ''}><i data-lucide="external-link"></i>Abrir original</a>` : ''}${hasPermission('edit', data.context) ? '<button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="viewer-remove"><i data-lucide="trash-2"></i>Remover</button>' : ''}</footer></section>${historyPanel}</div>`;
     applyImageViewerTransform();
     refreshIcons(root);
     if (imageLike) void hydrateSecureViewerImage(data);
+  }
+
+  // Servidor de arquivos: o endereco gravado no anexo (view_url/thumbnail_url)
+  // e o link legado /arquivos/f/<id>/<assinatura>, sem validade. Para "Abrir
+  // original" e "Baixar", o Atlas pede na hora um link com validade (acao
+  // 'link' do conector, com sessao e permissao no arquivo) e so usa o gravado
+  // se o servico de arquivos ainda nao conhecer essa acao.
+  function atlasFilesLegacyLinkId(url) {
+    const text = String(url || '').trim();
+    if (/[?&]exp=/.test(text)) return '';
+    const match = text.match(/\/arquivos\/f\/([A-Za-z0-9_-]{6,128})\/[a-f0-9]{32}(?:[?#].*)?$/i);
+    return match ? match[1] : '';
+  }
+
+  async function openFreshOriginalLink(target) {
+    const stored = String(target?.getAttribute('href') || '');
+    const fileId = atlasFilesLegacyLinkId(stored);
+    const data = viewerAttachment();
+    const connection = storageConnection(data?.entry?.storageConnectionId) || storageForContext(data?.context);
+    const download = target?.dataset?.download === '1';
+    const comBaixar = (url) => (download ? `${url}${url.includes('?') ? '&' : '?'}baixar=1` : url);
+    if (!fileId || !connection?.appScriptUrl || storageType(connection) !== 'local' || !runtime.authClient) {
+      window.open(stored, '_blank', 'noopener');
+      return;
+    }
+    // A janela abre AGORA, ainda dentro do clique: aberta depois do await, o
+    // bloqueador de pop-up a recusaria.
+    const janela = window.open('', '_blank');
+    if (janela) janela.opener = null;
+    const ir = (url) => { if (janela && !janela.closed) janela.location.href = url; else window.open(url, '_blank', 'noopener'); };
+    try {
+      const result = await callDriveConnector(connection, data?.context?.board?.id, { action: 'link', fileId });
+      const url = String(result?.url || '');
+      if (!/^https?:\/\//i.test(url)) throw new Error('O servidor de arquivos não devolveu um link válido.');
+      ir(comBaixar(url));
+    } catch (error) {
+      if (/acao desconhecida/i.test(String(error?.message || ''))) { ir(stored); return; }
+      janela?.close();
+      toast(`Não foi possível abrir o arquivo: ${error?.message || error}`, true);
+    }
   }
 
   // Link de download direto do Drive. O viewUrl abre a pagina de preview do
@@ -10620,7 +10660,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
           <strong>V${numero}</strong>${rotulo}${quando}${autoria}${pendente}
         </button>
         <span class="atlas-v2-version-actions">
-          ${linkDireto ? `<a class="atlas-v2-icon-button" href="${attr(linkDireto)}" target="_blank" rel="noopener noreferrer" title="Baixar V${numero}" download><i data-lucide="download"></i></a>` : ''}
+          ${linkDireto ? `<a class="atlas-v2-icon-button" href="${attr(linkDireto)}" target="_blank" rel="noopener noreferrer" title="Baixar V${numero}" download${atlasFilesLegacyLinkId(linkDireto) ? ' data-action="viewer-open-original" data-download="1"' : ''}><i data-lucide="download"></i></a>` : ''}
           ${baixarAntiga && podeEditar ? (version.pinnedRevision
             ? `<button class="atlas-v2-icon-button" type="button" data-action="viewer-download-version" data-version-index="${attr(version._index)}" title="Baixar V${numero}"><i data-lucide="download"></i></button>`
             : version.pinPending
@@ -15190,6 +15230,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       'viewer-label-version': () => openVersionLabelModal(target.dataset.versionIndex),
       'viewer-remove-version': () => { void removeAttachmentVersion(target.dataset.versionIndex); },
       'viewer-download-version': () => { void downloadAttachmentVersion(target.dataset.versionIndex); },
+      'viewer-open-original': () => { event.preventDefault(); void openFreshOriginalLink(target); },
       'viewer-review-version': () => { void confirmAttachmentVersion(target.dataset.attachmentId); },
       'viewer-check-drive': () => { void checkDriveVersionsNow(); },
       'field-mode-toggle': () => {

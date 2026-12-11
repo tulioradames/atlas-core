@@ -38,12 +38,18 @@
  *                                    (exige sessao e as duas perguntas acima);
  *                                    a assinatura cobre id + vencimento.
  *   /f/<id>/<assinatura>             link legado, sem validade: HMAC so do id.
- * O link legado continua aceito porque o Atlas guarda esse endereco no banco
- * (anexos enviados e os arquivos migrados do Drive) - recusar quebraria todos
- * os anexos existentes. E o modelo "qualquer pessoa com o link" do Drive. Para
- * desligar, defina ATLAS_LINK_LEGADO=0 depois que o navegador passar a pedir
- * links pela acao 'link'. Arquivo na lixeira nunca e entregue, em nenhum
- * formato. A visualizacao DENTRO do Atlas usa a acao 'preview', com sessao.
+ * O link legado continua aceito (padrao ATLAS_LINK_LEGADO=1) porque o Atlas
+ * guarda esse endereco no banco (view_url/thumbnail_url dos anexos enviados e
+ * dos migrados do Drive) e ainda depende dele:
+ *   - miniaturas do quadro e a imagem do visualizador usam thumbnailUrl/url
+ *     direto em <img src>; para arquivo deste servico (id de 32 hex) o
+ *     navegador nem guarda o fileId (normalizeImageEntries so aceita id do
+ *     Google), entao nao ha como cair na acao 'preview';
+ *   - PDF e demais tipos abertos em iframe no visualizador.
+ * "Abrir original" e "Baixar" ja pedem um link com validade pela acao 'link'
+ * no clique (js/v2.js, openFreshOriginalLink). So defina ATLAS_LINK_LEGADO=0
+ * quando as miniaturas tambem deixarem de usar o endereco gravado. Arquivo na
+ * lixeira nunca e entregue, em nenhum formato.
  */
 
 const http = require('node:http');
