@@ -9500,3 +9500,25 @@ body.atlas-v2-right-dragging * {
 @media (prefers-reduced-motion: reduce) {
   .atlas-server-spinner { animation: none; }
 }
+
+/* Confirmacao inline de remocao de anexo no visualizador. */
+.atlas-v2-viewer-remove-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.atlas-v2-viewer-remove-confirm small {
+  flex: 1 1 220px;
+  color: #f3b4b4;
+  font-size: 12px;
+}
+
+.atlas-v2-image-viewer > footer .atlas-v2-viewer-remove-confirm .atlas-v2-button-danger {
+  width: auto;
+  padding: 0 12px;
+  font-size: 13px;
+}

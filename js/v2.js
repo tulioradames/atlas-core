@@ -862,14 +862,20 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     return serialized;
   }
 
-  function preserveUnsyncedRecovery() {
+  // pending guarda o diff que nao chegou ao servidor (changes/removals e a
+  // linha de base das chaves afetadas). Na proxima abertura,
+  // replayUnsyncedRecovery reenvia esse diff com a mesma verificacao de
+  // conflito do envio normal, em vez de tratar o cache como ja sincronizado.
+  function preserveUnsyncedRecovery(pending = null) {
     try {
       const snapshot = localBackupSnapshot(runtime.data, false);
-      localStorage.setItem(`${STORAGE_KEY}-recuperacao`, JSON.stringify({
+      const record = {
         savedAt: new Date().toISOString(),
         userId: runtime.authSession?.user?.id || null,
         data: snapshot,
-      }));
+      };
+      if (pending) record.pending = pending;
+      localStorage.setItem(`${STORAGE_KEY}-recuperacao`, JSON.stringify(record));
       return true;
     } catch (error) {
       console.warn('Atlas: copia de recuperacao local indisponivel.');
@@ -3355,9 +3361,12 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     const hadPendingSync = Boolean(runtime.remoteSyncTimer);
     clearTimeout(runtime.remoteSyncTimer);
     runtime.remoteSyncTimer = null;
+    // RPC em voo conta como trabalho nao salvo (aviso de beforeunload).
+    runtime.itemValueRpcInFlight = (runtime.itemValueRpcInFlight || 0) + 1;
     try {
       return await runCommitRemoteItemValueChange(context, found, columnEntry, previousValue, nextValue);
     } finally {
+      runtime.itemValueRpcInFlight = Math.max(0, (runtime.itemValueRpcInFlight || 1) - 1);
       if (hadPendingSync || runtime.remoteSyncQueued) {
         runtime.remoteSyncQueued = false;
         scheduleRemoteSync();
@@ -3643,6 +3652,118 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     return regra(`O servidor recusou o lote e nenhuma alteração foi aplicada. Detalhe técnico: ${cru}`);
   }
 
+  const REMOTE_SYNC_RETRY_LIMIT = 8;
+
+  function scheduleRemoteSyncRetry() {
+    clearTimeout(runtime.remoteSyncRetryTimer);
+    runtime.remoteSyncRetryTimer = null;
+    const failures = Math.max(1, Number(runtime.remoteSyncFailures) || 1);
+    // Sem limite, um erro permanente (ex.: permissao) repetiria para sempre.
+    // A fila continua marcada: o evento 'online' e a proxima edicao tentam de novo.
+    if (failures > REMOTE_SYNC_RETRY_LIMIT) return;
+    const delay = Math.min(60000, 2000 * (2 ** (failures - 1)));
+    runtime.remoteSyncRetryTimer = setTimeout(() => {
+      runtime.remoteSyncRetryTimer = null;
+      if (navigator.onLine === false || !runtime.remoteSyncQueued) return;
+      runtime.remoteSyncQueued = false;
+      scheduleRemoteSync();
+    }, delay);
+  }
+
+  function markRemoteSyncRecovered() {
+    const hadFailure = runtime.remoteSyncFailedPending;
+    runtime.remoteSyncFailedPending = false;
+    runtime.remoteSyncFailures = 0;
+    clearTimeout(runtime.remoteSyncRetryTimer);
+    runtime.remoteSyncRetryTimer = null;
+    if (hadFailure) clearUnsyncedRecoveryPending();
+  }
+
+  function pendingRecoveryDiff(changes, removals, previous) {
+    const baseline = {};
+    Object.keys(changes || {}).forEach((table) => {
+      const keys = new Set([
+        ...(changes[table] || []).map((row) => remoteKey(table, row)),
+        ...(removals[table] || []),
+      ]);
+      if (!keys.size) return;
+      baseline[table] = (previous?.[table] || []).filter((row) => keys.has(remoteKey(table, row)));
+    });
+    return { changes, removals, previous: baseline };
+  }
+
+  function readUnsyncedRecovery() {
+    try { return JSON.parse(localStorage.getItem(`${STORAGE_KEY}-recuperacao`) || 'null'); } catch (_) { return null; }
+  }
+
+  function clearUnsyncedRecoveryPending() {
+    const record = readUnsyncedRecovery();
+    if (!record?.pending) return;
+    try { localStorage.removeItem(`${STORAGE_KEY}-recuperacao`); } catch (_) {}
+  }
+
+  // Reenvia, na abertura seguinte, as alteracoes que falharam antes de a aba
+  // ser fechada. O cache de inicializacao vira dado E linha de base, entao
+  // sem isto essas alteracoes eram tratadas como sincronizadas e depois
+  // sobrescritas pela leitura do servidor.
+  async function replayUnsyncedRecovery() {
+    if (runtime.recoveryReplayAttempted || !runtime.authClient || !runtime.remoteMode || !runtime.remoteReady) return;
+    const record = readUnsyncedRecovery();
+    const pending = record?.pending;
+    if (!pending || typeof pending !== 'object') return;
+    if (!record.userId || record.userId !== runtime.authSession?.user?.id) return;
+    if (runtime.remoteSyncing) return;
+    runtime.recoveryReplayAttempted = true;
+    const changes = pending.changes || {};
+    const removals = pending.removals || {};
+    const previous = pending.previous || {};
+    const tables = [...new Set([...Object.keys(changes), ...Object.keys(removals)])]
+      .filter((table) => (changes[table] || []).length || (removals[table] || []).length);
+    const totalUnits = tables.reduce((sum, table) => sum + (changes[table] || []).length + (removals[table] || []).length, 0);
+    if (!totalUnits) { clearUnsyncedRecoveryPending(); return; }
+    const savedAt = record.savedAt ? formatDateTime(record.savedAt) : 'uma sessão anterior';
+    runtime.remoteSyncing = true;
+    try {
+      const conflicts = await Promise.all(tables.map((table) => verifyRemoteSyncConflicts(table, changes[table] || [], removals[table] || [], previous[table] || [])));
+      if (conflicts.some((entries) => entries.length)) {
+        clearUnsyncedRecoveryPending();
+        runtime.data.errors = Array.isArray(runtime.data.errors) ? runtime.data.errors : [];
+        runtime.data.errors.unshift({
+          id: id('error'),
+          title: 'Alterações pendentes não foram reaplicadas',
+          detail: `${totalUnits} alteração(ões) de ${savedAt} não chegaram ao servidor e os mesmos dados foram alterados depois. Confira o quadro e refaça o que faltar.`,
+          createdAt: new Date().toISOString(),
+        });
+        toast(`Há ${totalUnits} alteração(ões) de ${savedAt} que não chegaram ao servidor, mas os dados mudaram desde então. Elas não foram reaplicadas: confira o quadro e refaça o que faltar.`, true);
+        return;
+      }
+      const { data: batchResult, error: batchError } = await runtime.authClient.rpc('atlas_v2_apply_sync_batch', {
+        p_changes: changes,
+        p_removals: removals,
+      });
+      if (batchError) throw batchError;
+      if (!batchResult?.success || Number(batchResult.applied) !== totalUnits) {
+        throw new Error('O servidor não confirmou o lote completo. Nenhuma alteração foi aplicada.');
+      }
+      clearUnsyncedRecoveryPending();
+      runtime.remoteRefreshQueued = true;
+      toast(`${totalUnits} alteração(ões) pendente(s) de ${savedAt} foram enviadas ao servidor.`);
+    } catch (error) {
+      console.error('Atlas V2: falha ao reenviar alterações pendentes.', error);
+      // Mantem o registro: a proxima abertura tenta de novo.
+      toast(`As alterações pendentes de ${savedAt} ainda não foram enviadas: ${mensagemDeFalhaNaSincronizacao(error)}`, true);
+    } finally {
+      runtime.remoteSyncing = false;
+      if (runtime.remoteSyncQueued) {
+        runtime.remoteSyncQueued = false;
+        scheduleRemoteSync();
+      } else if (runtime.remoteRefreshQueued && runtime.remoteReady) {
+        runtime.remoteRefreshQueued = false;
+        setTimeout(() => refreshRemoteApplication(runtime.authProfile, runtime.authSession?.user, { full: false, silent: true }), 150);
+      }
+    }
+  }
+
   async function syncRemoteData() {
     if (!runtime.remoteMode || !runtime.authClient || !runtime.data) return false;
     if (runtime.bootstrapRefreshing || !runtime.remoteReady) {
@@ -3684,9 +3805,13 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         removals[table] = [];
       });
     }
-    if (!Object.values(changes).some((entries) => entries.length) && !Object.values(removals).some((entries) => entries.length)) return true;
+    if (!Object.values(changes).some((entries) => entries.length) && !Object.values(removals).some((entries) => entries.length)) {
+      markRemoteSyncRecovered();
+      return true;
+    }
 
     runtime.remoteSyncing = true;
+    let syncFailed = false;
     const indicator = document.getElementById('atlas-v2-save-state');
     if (indicator) indicator.innerHTML = '<i data-lucide="loader-circle"></i>Validando alterações';
     const totalUnits = Math.max(1, Object.values(changes).flat().length + Object.values(removals).flat().length);
@@ -3738,16 +3863,26 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       if (indicator) indicator.innerHTML = `<i data-lucide="circle-check-big"></i>${automationApplied ? 'Automação aplicada' : 'Alterações sincronizadas'}`;
       setOperationProgress('Sincronização concluída', 100, `${totalUnits} alteração(ões) enviada(s)`);
       clearOperationProgress();
+      markRemoteSyncRecovered();
       return true;
     } catch (error) {
       console.error('Atlas V2: falha ao sincronizar dados operacionais.', error);
-      const recoverySaved = preserveUnsyncedRecovery();
+      syncFailed = true;
+      // A mensagem promete nova tentativa automatica: a fila precisa ficar
+      // marcada (aviso de beforeunload, evento 'online' e o reenvio com
+      // espera crescente dependem disso) e uma recarga do servidor nao pode
+      // sobrescrever runtime.data enquanto o diff nao for enviado.
+      runtime.remoteSyncQueued = true;
+      runtime.remoteSyncFailedPending = true;
+      runtime.remoteSyncFailures = (runtime.remoteSyncFailures || 0) + 1;
+      const recoverySaved = preserveUnsyncedRecovery(pendingRecoveryDiff(changes, removals, previous));
       if (!recoverySaved) toast('Não foi possível guardar a recuperação local. Mantenha esta página aberta para preservar as alterações pendentes.', true);
       if (indicator) indicator.innerHTML = '<i data-lucide="cloud-alert"></i>Falha ao sincronizar';
       const explicacao = mensagemDeFalhaNaSincronizacao(error);
       setOperationProgress('Falha na sincronização', 100, explicacao);
       clearOperationProgress(2500);
-      toast(explicacao, true);
+      // Repetir o mesmo aviso a cada nova tentativa so empilharia toasts.
+      if (runtime.remoteSyncFailures === 1) toast(explicacao, true);
       return false;
     } finally {
       runtime.remoteSyncing = false;
@@ -3756,6 +3891,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         runtime.remoteSyncQueued = false;
         runtime.remoteRefreshQueued = false;
         setTimeout(() => refreshRemoteApplication(runtime.authProfile, runtime.authSession?.user, { full: false, silent: true }), 150);
+      } else if (syncFailed) {
+        scheduleRemoteSyncRetry();
       } else if (runtime.remoteSyncQueued) {
         runtime.remoteSyncQueued = false;
         scheduleRemoteSync();
@@ -4826,6 +4963,13 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       runtime.remoteRefreshQueued = true;
       return;
     }
+    // Um envio falhou e o diff local ainda nao chegou ao servidor: recarregar
+    // agora trocaria runtime.data e a linha de base pela versao do servidor e
+    // apagaria essas alteracoes. A recarga fica na fila ate o reenvio dar certo.
+    if (runtime.remoteSyncFailedPending && runtime.remoteReady) {
+      runtime.remoteRefreshQueued = true;
+      return;
+    }
     runtime.bootstrapRefreshing = true;
     document.body.classList.add('atlas-v2-bootstrap-refreshing');
     const localBeforeRefresh = runtime.data;
@@ -4855,6 +4999,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       // ela esta digitando (ver comentario junto de isEditingBoardField).
       renderSoon();
       if (options.full !== true && !runtime.deferredHydrated) hydrateDeferredRemoteData();
+      void replayUnsyncedRecovery();
     } catch (error) {
       runtime.remoteMode = Boolean(runtime.data?.workspaces?.length && runtime.remoteRows);
       runtime.remoteReady = false;
@@ -4936,7 +5081,14 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         if (runtime.authSession?.user) {
           startRealtime();
           void pollGlobalRealtimeChanges();
-          if (runtime.remoteSyncQueued) scheduleRemoteSync();
+          if (runtime.remoteSyncQueued) {
+            // Voltou a conexao: tentar ja, com o contador de espera zerado.
+            runtime.remoteSyncFailures = Math.min(Number(runtime.remoteSyncFailures) || 0, 1);
+            clearTimeout(runtime.remoteSyncRetryTimer);
+            runtime.remoteSyncRetryTimer = null;
+            runtime.remoteSyncQueued = false;
+            scheduleRemoteSync();
+          }
         }
       });
       window.addEventListener('offline', () => {
@@ -5016,6 +5168,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       }
     }
     if (profile && runtime.remoteMode) hydrateDeferredRemoteData();
+    if (profile && runtime.remoteMode && runtime.remoteReady) void replayUnsyncedRecovery();
     if (profile) syncAuthUsersFromDatabase({ renderAfter: false });
     if (profile) { startAutomationMonitor(); refreshNotifications(); startRealtime(); }
   }
@@ -6842,7 +6995,50 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     render();
   }
 
-  function collectTrashAttachmentRows(entry) {
+  function rawAttachmentIsDurable(raw) {
+    return Boolean(raw && typeof raw === 'object'
+      && (raw.attachmentId || raw.attachment_id || raw._attachmentSource || raw.attachmentBacked || raw.fileId || raw.file_id));
+  }
+
+  // Mapa fileId -> conjunto de "itemId::columnId" que ainda apontam para o
+  // arquivo em qualquer quadro carregado. Usado como defesa em profundidade:
+  // um arquivo do Drive so vai para a lixeira quando nenhum outro elemento
+  // continua referenciando o mesmo fileId (ex.: copias antigas que clonaram
+  // o anexo do original).
+  function attachmentFileReferences() {
+    const references = new Map();
+    allBoards().forEach(({ board: boardEntry }) => {
+      const attachmentColumnIds = new Set((boardEntry.columns || []).filter((columnEntry) => ['image', 'file'].includes(columnEntry.type)).map((columnEntry) => columnEntry.id));
+      if (!attachmentColumnIds.size) return;
+      const visitItem = (itemEntry) => {
+        if (!itemEntry) return;
+        Object.entries(itemEntry.values || {}).forEach(([columnId, value]) => {
+          if (!attachmentColumnIds.has(columnId)) return;
+          normalizeImageEntries(value).forEach((attachment) => {
+            if (!attachment?.fileId) return;
+            const key = String(attachment.fileId);
+            if (!references.has(key)) references.set(key, new Set());
+            references.get(key).add(`${itemEntry.id}::${columnId}`);
+          });
+        });
+        (itemEntry.subitems || []).forEach(visitItem);
+      };
+      (boardEntry.groups || []).forEach((groupEntry) => (groupEntry.items || []).forEach(visitItem));
+    });
+    return references;
+  }
+
+  function withoutSharedAttachmentFiles(rows = [], scopePairs = new Set()) {
+    if (!rows.length) return rows;
+    const references = attachmentFileReferences();
+    return rows.filter((row) => {
+      const owners = references.get(String(row.file_id || ''));
+      if (!owners) return true;
+      return [...owners].every((pair) => scopePairs.has(pair));
+    });
+  }
+
+  function collectTrashAttachmentRows(entry, scopePairs = null) {
     const rows = [];
     const seen = new Set();
     const fallbackBoardId = entry?.type === 'board'
@@ -6854,9 +7050,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
         rawEntries.forEach((raw, order) => {
           const attachment = normalizeImageEntries([raw])[0];
           if (!attachment) return;
-          const durableAttachment = raw && typeof raw === 'object'
-            && (raw.attachmentId || raw.attachment_id || raw._attachmentSource || raw.attachmentBacked || raw.fileId || raw.file_id);
-          if (!durableAttachment) return;
+          if (scopePairs) scopePairs.add(`${itemId}::${columnId}`);
+          if (!rawAttachmentIsDurable(raw)) return;
           if (!attachment?.fileId || !isUuid(itemId) || !isUuid(columnId)) return;
           const attachmentId = isUuid(attachment.attachmentId) ? attachment.attachmentId : id('attachment');
           if (seen.has(attachmentId)) return;
@@ -6990,8 +7185,12 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   }
 
   async function syncTrashEntriesWithDrive(entries, action = 'delete') {
-    const rows = entries.flatMap((entry) => collectTrashAttachmentRows(entry));
-    await syncDriveAttachmentRows(rows, action);
+    const scopePairs = new Set();
+    const rows = entries.flatMap((entry) => collectTrashAttachmentRows(entry, scopePairs));
+    // Nunca mandar para a lixeira do Drive um arquivo que outro elemento fora
+    // do escopo excluido ainda referencia.
+    const safeRows = ['delete', 'trash'].includes(action) ? withoutSharedAttachmentFiles(rows, scopePairs) : rows;
+    await syncDriveAttachmentRows(safeRows, action);
   }
 
   async function restoreTrashAttachments(entry) {
@@ -10959,6 +11158,41 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     }
   }
 
+  // Remover um anexo apaga o registro e manda o arquivo (e todas as versoes)
+  // para a lixeira do Drive, sem passar pela lixeira do Atlas. Por isso o
+  // botao pede uma confirmacao explicita, no proprio rodape do visualizador
+  // (abrir outro modal fecharia o visualizador).
+  function askRemoveViewerImage(button) {
+    const data = viewerAttachment();
+    if (!data || !requirePermission('delete', data.context, 'remover este arquivo')) return;
+    const removed = data.attachments[runtime.imageViewer.index];
+    if (!removed || !button) return;
+    const versionCount = data.versioned && data.document ? (data.document.versions || []).length : 1;
+    const detail = versionCount > 1
+      ? `O arquivo e as suas ${versionCount} versões serão removidos`
+      : 'O arquivo será removido';
+    const confirmation = document.createElement('div');
+    confirmation.className = 'atlas-v2-viewer-remove-confirm';
+    confirmation.setAttribute('role', 'alert');
+    confirmation.innerHTML = `<small>${escapeHtml(detail)} do Atlas e enviados para a lixeira do Drive. Esta remoção não aparece na lixeira do Atlas.</small><button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="viewer-remove-cancel">Cancelar</button><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="viewer-remove-confirm"><i data-lucide="trash-2"></i>Remover ${versionCount > 1 ? `${versionCount} versões` : 'arquivo'}</button>`;
+    button.replaceWith(confirmation);
+    refreshIcons(confirmation);
+    confirmation.querySelector('[data-action="viewer-remove-cancel"]')?.focus();
+  }
+
+  function cancelRemoveViewerImage(button) {
+    const confirmation = button?.closest('.atlas-v2-viewer-remove-confirm');
+    if (!confirmation) return;
+    const original = document.createElement('button');
+    original.className = 'atlas-v2-button atlas-v2-button-danger';
+    original.type = 'button';
+    original.dataset.action = 'viewer-remove';
+    original.innerHTML = '<i data-lucide="trash-2"></i>Remover';
+    confirmation.replaceWith(original);
+    refreshIcons(original);
+    original.focus();
+  }
+
   async function removeViewerImage() {
     const data = viewerAttachment();
     if (!data || !requirePermission('delete', data.context, 'remover este arquivo')) return;
@@ -10975,12 +11209,14 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       .filter((entry) => String(entry.fileId || '').startsWith('form-image:'))
       .map((entry) => entry.attachmentId).filter(Boolean))];
     const regularAttachmentIds = attachmentIds.filter((attachmentId) => !formImageAttachmentIds.includes(attachmentId));
-    const driveFiles = [...new Map(removedEntries.filter((entry) => entry.fileId && !String(entry.fileId).startsWith('form-image:')).map((entry) => [entry.fileId, {
+    // Defesa em profundidade: um fileId ainda usado por outro elemento (copias
+    // antigas clonavam o anexo) nao vai para a lixeira do Drive.
+    const driveFiles = withoutSharedAttachmentFiles([...new Map(removedEntries.filter((entry) => entry.fileId && !String(entry.fileId).startsWith('form-image:')).map((entry) => [entry.fileId, {
       file_id: entry.fileId,
       storage_connection_id: entry.storageConnectionId || null,
       nome: entry.name || 'Arquivo',
       atlasBoardId: data.context.board.id,
-    }])).values()];
+    }])).values()], new Set([`${data.found.item.id}::${runtime.imageViewer.columnId}`]));
 
     let driveTrashed = false;
     if (driveFiles.length) {
@@ -11271,21 +11507,19 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
 
   function renderCalendar(boardEntry) {
     const month = calendarMonth(boardEntry);
-    const first = new Date(month.getFullYear(), month.getMonth(), 1);
-    const last = new Date(month.getFullYear(), month.getMonth() + 1, 0);
-    const gridStart = new Date(first);
-    gridStart.setDate(first.getDate() - first.getDay());
+    // itemTimelineRange devolve datas em UTC (meia-noite UTC). Os dias da
+    // grade tambem precisam ser UTC, como em renderMobileCalendar; misturar
+    // com meia-noite local deslocava eventos de um dia no fuso de Brasilia.
+    const first = new Date(Date.UTC(month.getFullYear(), month.getMonth(), 1));
+    const gridStartDay = 1 - first.getUTCDay();
     const rows = flatBoardItems(boardEntry).map((entry) => ({ ...entry, range: itemTimelineRange(boardEntry, entry.item) })).filter((entry) => entry.range);
-    const days = Array.from({ length: 42 }, (_, index) => {
-      const date = new Date(gridStart);
-      date.setDate(gridStart.getDate() + index);
-      return date;
-    });
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const days = Array.from({ length: 42 }, (_, index) => new Date(Date.UTC(month.getFullYear(), month.getMonth(), gridStartDay + index)));
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     return `<section class="atlas-v2-calendar"><header class="atlas-v2-view-heading"><div><span>AGENDA DO QUADRO</span><h2>${month.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</h2><p>${rows.length} registro(s) com data ou período.</p></div><div class="atlas-v2-calendar-controls"><button type="button" data-action="calendar-prev" title="Mês anterior"><i data-lucide="chevron-left"></i></button><button type="button" data-action="calendar-today">Hoje</button><button type="button" data-action="calendar-next" title="Próximo mês"><i data-lucide="chevron-right"></i></button></div></header><div class="atlas-v2-calendar-week">${['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((day) => `<span>${day}</span>`).join('')}</div><div class="atlas-v2-calendar-grid">${days.map((date) => {
       const key = date.toISOString().slice(0, 10);
       const entries = rows.filter((entry) => entry.range.start <= date && entry.range.end >= date);
-      return `<article class="${date.getMonth() !== month.getMonth() ? 'is-outside' : ''} ${key === todayKey ? 'is-today' : ''}"><header><b>${date.getDate()}</b>${key === todayKey ? '<span>HOJE</span>' : ''}</header><div>${entries.slice(0, 4).map((entry) => `<button type="button" data-action="calendar-open-item" data-item-id="${attr(entry.item.id)}" style="--event-color:${attr(entry.group.color || '#20d6f2')}"><strong>${escapeHtml(entry.item.name)}</strong><small>${escapeHtml(entry.group.name)}</small></button>`).join('')}${entries.length > 4 ? `<span class="atlas-v2-calendar-more">+${entries.length - 4}</span>` : ''}</div></article>`;
+      return `<article class="${date.getUTCMonth() !== month.getMonth() ? 'is-outside' : ''} ${key === todayKey ? 'is-today' : ''}"><header><b>${date.getUTCDate()}</b>${key === todayKey ? '<span>HOJE</span>' : ''}</header><div>${entries.slice(0, 4).map((entry) => `<button type="button" data-action="calendar-open-item" data-item-id="${attr(entry.item.id)}" style="--event-color:${attr(entry.group.color || '#20d6f2')}"><strong>${escapeHtml(entry.item.name)}</strong><small>${escapeHtml(entry.group.name)}</small></button>`).join('')}${entries.length > 4 ? `<span class="atlas-v2-calendar-more">+${entries.length - 4}</span>` : ''}</div></article>`;
     }).join('')}</div></section>`;
   }
 
@@ -12066,7 +12300,14 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       await rollbackStagedTrash([trashEntry], `A obra não foi excluída porque o armazenamento não confirmou a remoção dos arquivos: ${error.message || error}`);
       return;
     }
-    found.collection.splice(index, 1);
+    // Os awaits acima (hidratacao, lixeira, Drive) podem ter reordenado a
+    // colecao ou ate substituido runtime.data. Remover pelo id, recalculando a
+    // posicao agora, evita excluir a obra vizinha.
+    const currentContext = findBoard(context.board.id) || context;
+    const current = findItem(currentContext.board, itemId);
+    const currentCollection = current?.collection || found.collection;
+    const currentIndex = currentCollection.findIndex((entry) => entry.id === itemId);
+    if (currentIndex >= 0) currentCollection.splice(currentIndex, 1);
     runtime.selectedItems.delete(found.item.id);
     runtime.workFilter = '';
     const remoteDeleteIds = itemTreeIds(found.item, []);
@@ -12217,13 +12458,42 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     }
   }
 
-  function duplicateItemTree(source, parentId = null, root = true) {
+  // Anexos persistidos (Drive + atlas_v2_attachments) nao podem ser clonados:
+  // a copia ficaria com o mesmo attachmentId/fileId do original e, ao excluir
+  // a copia, o arquivo do original iria para a lixeira do Drive. Por isso as
+  // copias saem sem esses anexos; links simples (sem fileId) sao mantidos.
+  function stripDurableAttachmentValues(values, attachmentColumnIds = null, stats = null) {
+    Object.keys(values || {}).forEach((columnId) => {
+      if (attachmentColumnIds && !attachmentColumnIds.has(columnId)) return;
+      const original = values[columnId];
+      const entries = parseImageValue(original);
+      if (!entries.some(rawAttachmentIsDurable)) return;
+      const kept = entries.filter((raw) => !rawAttachmentIsDurable(raw));
+      if (stats) stats.stripped = (stats.stripped || 0) + (entries.length - kept.length);
+      if (Array.isArray(original)) values[columnId] = kept;
+      else values[columnId] = kept.length ? JSON.stringify(kept) : '';
+    });
+  }
+
+  function boardAttachmentColumnIds(boardEntry) {
+    return new Set((boardEntry?.columns || []).filter((columnEntry) => ['image', 'file'].includes(columnEntry.type)).map((columnEntry) => columnEntry.id));
+  }
+
+  function duplicateItemTree(source, parentId = null, root = true, options = {}) {
     const copy = deepClone(source);
     copy.id = id(parentId ? 'subitem' : 'item');
     copy.parentId = parentId;
     if (root) copy.name = `${copy.name} - cópia`;
-    copy.subitems = (source.subitems || []).map((child) => duplicateItemTree(child, copy.id, false));
+    if (copy.values && typeof copy.values === 'object') stripDurableAttachmentValues(copy.values, options.attachmentColumnIds || null, options.stats || null);
+    copy.subitems = (source.subitems || []).map((child) => duplicateItemTree(child, copy.id, false, options));
     return copy;
+  }
+
+  function notifyAttachmentsNotCopied(stats) {
+    if (!stats?.stripped) return;
+    toast(stats.stripped === 1
+      ? 'O anexo não foi copiado: envie o arquivo novamente na cópia, se precisar.'
+      : `${stats.stripped} anexos não foram copiados: envie os arquivos novamente na cópia, se precisar.`);
   }
 
   function duplicateItem(itemId) {
@@ -12231,7 +12501,8 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     const found = context && findItem(context.board, itemId);
     if (!found) return;
     if (!requirePermission('create', { ...context, groupId: found.group.id, itemId }, 'duplicar esta obra')) return;
-    const copy = duplicateItemTree(found.item, found.parent?.id || null, true);
+    const copyStats = { stripped: 0 };
+    const copy = duplicateItemTree(found.item, found.parent?.id || null, true, { attachmentColumnIds: boardAttachmentColumnIds(context.board), stats: copyStats });
     if (found.parent) copy.subitems = [];
     const index = found.collection.findIndex((entry) => entry.id === itemId);
     found.collection.splice(index + 1, 0, copy);
@@ -12243,6 +12514,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     saveData('Item duplicado', { remote: false });
     persistRemoteItemsSoon(context, ids);
     render();
+    notifyAttachmentsNotCopied(copyStats);
   }
 
   function crossBoardDestinationOptions(sourceBoardId, selectedBoardId = '', selectedGroupId = '') {
@@ -13147,8 +13419,9 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     // Trocar so o pai deixava os subitens da copia com o MESMO id dos subitens
     // originais, o que fazia findItem devolver o item errado e provocava
     // conflito de chave ao gravar no banco.
+    const groupCopyStats = { stripped: 0 };
     copy.items = (Array.isArray(copy.items) ? copy.items : []).map((entry) => {
-      const itemCopy = duplicateItemTree(entry, null, false);
+      const itemCopy = duplicateItemTree(entry, null, false, { attachmentColumnIds: boardAttachmentColumnIds(context.board), stats: groupCopyStats });
       const setGroup = (node) => {
         node.groupId = copy.id;
         columnIds.forEach((newId, oldId) => {
@@ -13172,6 +13445,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
     saveData('Grupo duplicado', { remote: false });
     persistRemoteItemsSoon(context, newIds);
     render();
+    notifyAttachmentsNotCopied(groupCopyStats);
   }
 
   function openWorkspaceMenu() {
@@ -14692,7 +14966,9 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       'viewer-reset': resetImageViewer,
       'viewer-rotate': rotateImageViewer,
       'viewer-fullscreen': toggleImageViewerFullscreen,
-      'viewer-remove': removeViewerImage,
+      'viewer-remove': () => askRemoveViewerImage(target),
+      'viewer-remove-cancel': () => cancelRemoveViewerImage(target),
+      'viewer-remove-confirm': () => { void removeViewerImage(); },
       'viewer-open-version': () => openAttachmentVersion(target.dataset.versionIndex),
       'viewer-label-version': () => openVersionLabelModal(target.dataset.versionIndex),
       'viewer-remove-version': () => { void removeAttachmentVersion(target.dataset.versionIndex); },
@@ -15594,6 +15870,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
       // rede travada de proposito, havia requisicao pendente e mesmo assim o
       // navegador deixava fechar sem avisar.
       || (runtime.itemPersistQueues && runtime.itemPersistQueues.size > 0)
+      || runtime.itemValueRpcInFlight > 0
       || runtime.importReviewOpen,
     );
   }
