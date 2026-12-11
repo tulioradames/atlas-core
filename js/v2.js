@@ -1,7 +1,7 @@
 (function atlasV2Official() {
   'use strict';
 
-window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
+window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
 
   // ---------------------------------------------------------------------------
   // VERSAO DOS ARQUIVOS WEB - fonte unica.
@@ -15,13 +15,24 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.6.2-formularios-oficial-r2';
+  const ATLAS_BUILD = '2.5.7-correcoes-revisao';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
   // publicada precisa ser registrada aqui antes do deploy.
   // Ordem: mais recente primeiro.
   const CHANGELOG = [
+    {
+      version: 'V2.5.7 Oficial',
+      date: '2026-12-11',
+      notes: [
+        'Segurança: código de recuperação de senha com limite real de tentativas, envio de arquivos mais restrito e permissões de "ver todos os quadros" sem poder de edição.',
+        'Duplicar um elemento não leva mais os anexos do original, e excluir a cópia não apaga os arquivos do original no Drive.',
+        'Alterações que falham por falta de conexão são reenviadas sozinhas e avisadas ao fechar a aba.',
+        'Calendário, importação de números com vírgula, KMZ com tipo principal e fórmulas em tempo real corrigidos.',
+        'Confirmação antes de remover anexo, excluir coluna ou fechar formulário preenchido; textos com acentuação revisada.',
+      ],
+    },
     {
       version: 'V2.5.6.2 Oficial',
       date: '2026-12-02',
@@ -4701,7 +4712,7 @@ window.__ATLAS_VERSION__ = '2.5.6.2 OFICIAL';
   }
 
   function authVersion() {
-    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.6.2 Oficial';
+    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.7 Oficial';
   }
 
   function authFeatureList() {

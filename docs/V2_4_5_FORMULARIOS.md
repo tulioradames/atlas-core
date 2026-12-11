@@ -43,7 +43,9 @@ encerrados. A publicacao nunca e ativada automaticamente.
    A migracao e idempotente e nao modifica as policies dos registros existentes.
 3. Execute `server-forms/server.cjs` usando Node 22 ou superior.
 4. Configure no servidor `ATLAS_FORMS_BACKEND`, `ATLAS_FORMS_SERVICE_KEY`,
-   `ATLAS_FORMS_PUBLIC_ORIGIN`, `ATLAS_FORMS_PORT` e `ATLAS_FORMS_TRUST_PROXY`.
+   `ATLAS_FORMS_PUBLIC_ORIGIN`, `ATLAS_FORMS_PORT` e `ATLAS_FORMS_TRUSTED_PROXIES`
+   (lista de IPs de proxy confiáveis; o antigo `ATLAS_FORMS_TRUST_PROXY=1` agora
+   confia só no loopback).
    A chave de servico fica apenas num arquivo de ambiente privado do servidor.
 5. Encaminhe `/formularios/*` no dominio publico do ambiente para esse servico,
    antes da rota geral do Supabase.

@@ -26,7 +26,8 @@ assert(/email_confirmed_at, status\)\s*\n\s*values \(lower\(p_email\), p_passwor
 assert(/atlas_profiles[\s\S]*?'visitante', 'pendente'/.test(apiRole), 'O perfil nao nasce aguardando liberacao administrativa.');
 assert(accounts.includes('password_hash text not null'), 'A conta propria nao guarda hash de senha.');
 assert(auth.includes('bcrypt.hash(password, 12)'), 'A senha nao usa bcrypt com custo adequado.');
-assert(auth.includes('bcrypt.compare(password, account.password_hash)'), 'O login nao valida a senha pelo hash proprio.');
+assert(/const hash = account\?\.password_hash \|\| await placeholderHash\(\);[\s\S]{0,80}bcrypt\.compare\(password, hash\)[\s\S]{0,80}Boolean\(account\?\.password_hash\) && matches/.test(auth),
+  'O login nao valida a senha pelo hash proprio (com hash ficticio quando a conta nao existe).');
 
 const recoveryRequest = app.match(/async function submitAuthForgot\([\s\S]*?\n  \}/)?.[0] || '';
 const recoveryConfirm = app.match(/async function submitAuthRecoveryCode\([\s\S]*?\n  \}/)?.[0] || '';
