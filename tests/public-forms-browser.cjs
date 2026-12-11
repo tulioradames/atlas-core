@@ -40,7 +40,7 @@ async function expectSuccess(page) {
       await page.locator('#form-submit').click();await page.locator('#form-success').waitFor({state:'visible'});
       const item=await db.query('select * from atlas_v2_items where nome=$1',[`Cidade teste ${width}`]);assert.equal(item.rows.length,1);
       const values=await db.query('select valor from atlas_v2_item_values where item_id=$1 and column_id=$2',[item.rows[0].id,ids.number]);assert.equal(values.rows[0].valor,25.5);
-      await page.locator('#form-again').click();await page.locator('#form-content').waitFor({state:'visible'});
+      await page.locator('#form-again').click();await page.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);await page.locator('#form-content').waitFor({state:'visible'});
       assert.equal(await page.locator('[name="__name__"]').inputValue(),'');
       await page.close();
     }
@@ -77,7 +77,7 @@ async function expectSuccess(page) {
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       const newParent=(await db.query('select id,parent_item_id from atlas_v2_items where nome=$1',['Elemento pelo link '+width])).rows[0];
       assert.equal(newParent.parent_item_id,null);
-      await subpage.locator('#form-again').click();
+      await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="create_subitem"][data-parent="${newParent.id}"]`).waitFor();
       await subpage.locator(`[name="__action__"][value="edit_element"][data-target="${existingParent}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="edit_element"] [name="__target__"]').inputValue(),existingParent);
@@ -86,7 +86,7 @@ async function expectSuccess(page) {
       assert.deepEqual(invalidEditControls, []);
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       assert.equal((await db.query('select nome from atlas_v2_items where id=$1',[existingParent])).rows[0].nome,'Elemento ajustado '+width);
-      await subpage.locator('#form-again').click();
+      await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="create_subitem"][data-parent="${existingParent}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="create_subitem"] [name="__parent__"]').inputValue(),existingParent);
       await subpage.locator('[data-record-action="create_subitem"] [name="__name__"]').fill('Criado pelo link '+width);
@@ -95,14 +95,14 @@ async function expectSuccess(page) {
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       const created=(await db.query('select id,parent_item_id from atlas_v2_items where nome=$1',['Criado pelo link '+width])).rows[0];
       assert.equal(created.parent_item_id,existingParent);
-      await subpage.locator('#form-again').click();
+      await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="edit_subitem"][data-target="${existingChild}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="create_subitem"] [name="__parent__"]').isDisabled(),true);
       assert.equal(await subpage.locator('[data-record-action="edit_subitem"] [name="__target__"]').inputValue(),existingChild);
       await subpage.locator('[name="'+ids.text+'"]').fill('Editado pelo link '+width);
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       assert.equal((await db.query('select valor from atlas_v2_item_values where item_id=$1 and column_id=$2',[existingChild,ids.text])).rows[0].valor,'Editado pelo link '+width);
-      await subpage.locator('#form-again').click();
+      await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="edit_subitem"][data-target="${existingChild}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="edit_subitem"] [name="__target__"]').inputValue(),existingChild);
       await subpage.locator('[data-record-action="edit_subitem"] [name="__name_edit__"]').fill('Nome ajustado '+width);
