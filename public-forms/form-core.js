@@ -4,18 +4,19 @@
   const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
   const MAX_TOTAL_IMAGE_BYTES = 24 * 1024 * 1024;
   const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
-  const TYPES = Object.freeze({ text: 'Texto', long_text: 'Texto longo', number: 'Numero', status: 'Status', select: 'Lista', date: 'Data', period: 'Periodo', checkbox: 'Confirmacao', link: 'Link', location: 'Localizacao', image: 'Imagem', percentage: 'Porcentagem', currency: 'Moeda', phone: 'Telefone', email: 'E-mail', rating: 'Avaliacao' });
+  const TYPES = Object.freeze({ text: 'Texto', long_text: 'Texto longo', number: 'Número', status: 'Status', select: 'Lista', date: 'Data', period: 'Período', checkbox: 'Confirmação', link: 'Link', location: 'Localização', image: 'Imagem', percentage: 'Porcentagem', currency: 'Moeda', phone: 'Telefone', email: 'E-mail', rating: 'Avaliação' });
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   function control(field) {
     const key = escape(field.columnId);
     const required = field.required ? ' required' : '';
     const id = `question-${key}`;
-    const common = `id="${id}" name="${key}"${required}`;
+    const describedBy = field.help ? ` aria-describedby="${id}-help"` : '';
+    const common = `id="${id}" name="${key}"${required}${describedBy}`;
     if (field.type === 'long_text') return `<textarea ${common} maxlength="10000" rows="4"></textarea>`;
     if (['status', 'select'].includes(field.type)) return `<select ${common}><option value="">Selecionar</option>${(field.options || []).map((option) => `<option value="${escape(option)}">${escape(option)}</option>`).join('')}</select>`;
     if (field.type === 'checkbox') return `<input ${common} type="checkbox" value="true">`;
-    if (field.type === 'period') return `<div class="form-period"><label>Inicio<input name="${key}:start" type="date"${required}></label><label>Fim<input name="${key}:end" type="date"${required}></label></div>`;
-    if (field.type === 'image') return `<input ${common} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple><small class="form-file-note">Ate 12 imagens por resposta e 6 MB por arquivo. Formatos JPG, PNG, WebP ou GIF.</small>`;
+    if (field.type === 'period') return `<div class="form-period"><label for="${id}-start">Início<input id="${id}-start" name="${key}:start" type="date"${required}${describedBy}></label><label for="${id}-end">Fim<input id="${id}-end" name="${key}:end" type="date"${required}${describedBy}></label></div>`;
+    if (field.type === 'image') return `<input ${common} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple><small class="form-file-note">Até 12 imagens por resposta e 6 MB por arquivo. Formatos JPG, PNG, WebP ou GIF.</small>`;
     const type = ({ date: 'date', email: 'email', link: 'url', phone: 'tel', number: 'number', currency: 'number', percentage: 'number', rating: 'number' })[field.type] || 'text';
     const limits = field.type === 'percentage' ? ' min="0" max="100"' : field.type === 'rating' ? ' min="0" max="5"' : '';
     return `<input ${common} type="${type}"${type === 'number' ? ` step="${field.type === 'rating' ? '1' : 'any'}"${limits}` : ' maxlength="1000"'}>`;
@@ -30,7 +31,7 @@
       }
       return `<div class="form-board-line"><label class="form-board-row"><input type="radio" name="__action__" value="edit_element" data-target="${id}" data-summary="Editar elemento: ${name}"><span class="form-board-name">${name}</span><span class="form-board-operation">Editar</span></label><label class="form-board-add"><input type="radio" name="__action__" value="create_subitem" data-parent="${id}" data-summary="Novo subelemento de ${name}"><span>+ Subelemento</span></label></div>`;
     }).join('');
-    return `<fieldset class="form-board form-step"><legend><span class="form-step-number">1</span> Escolha o registro</legend><div class="form-board-heading"><strong>Registros do setor</strong></div><div class="form-board-columns"><span>REGISTRO</span><span>ACAO</span></div><label class="form-board-row form-board-new"><input type="radio" name="__action__" value="create_element" data-summary="Novo elemento" checked><span class="form-board-name">+ Novo elemento</span><span class="form-board-operation">Criar</span></label>${records}</fieldset><section class="form-step form-data-step"><h2><span class="form-step-number">2</span> Preencha os dados</h2><p class="form-selection-summary" aria-live="polite"></p><div data-record-action="create_element"><label class="form-question"><span>${escape(definition.nameLabel || 'Nome do elemento')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-record-action="edit_element" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div><div data-record-action="create_subitem" hidden><input type="hidden" name="__parent__" disabled><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off" disabled></label></div><div data-record-action="edit_subitem" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div>`;
+    return `<fieldset class="form-board form-step"><legend><span class="form-step-number">1</span> Escolha o registro</legend><div class="form-board-heading"><strong>Registros do setor</strong></div><div class="form-board-columns"><span>REGISTRO</span><span>AÇÃO</span></div><label class="form-board-row form-board-new"><input type="radio" name="__action__" value="create_element" data-summary="Novo elemento" checked><span class="form-board-name">+ Novo elemento</span><span class="form-board-operation">Criar</span></label>${records}</fieldset><section class="form-step form-data-step"><h2><span class="form-step-number">2</span> Preencha os dados</h2><p class="form-selection-summary" aria-live="polite"></p><div data-record-action="create_element"><label class="form-question"><span>${escape(definition.nameLabel || 'Nome do elemento')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-record-action="edit_element" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div><div data-record-action="create_subitem" hidden><input type="hidden" name="__parent__" disabled><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off" disabled></label></div><div data-record-action="edit_subitem" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div>`;
   }
   function markup(definition) {
     const existing = definition.submissionMode === 'existing';
@@ -50,7 +51,13 @@
         return `<label class="form-target-option form-target-depth-${depth}"><input type="radio" name="__target__" value="${escape(target.id)}" required><span><small>${target.parentId ? 'Subelemento' : 'Elemento'}</small><strong>${escape(target.name)}</strong></span></label>`;
       }).join('')}</fieldset>`
       : `<label class="form-question"><span>${escape(definition.nameLabel || 'Nome do registro')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label>`;
-    const questions = (definition.fields || []).map((field) => `<div class="form-question ${field.type === 'checkbox' ? 'form-checkbox' : ''}">${field.type === 'checkbox' ? `${control(field)}<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' *' : ''}</label>` : `<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</label>${control(field)}`}${field.help ? `<small>${escape(field.help)}</small>` : ''}</div>`).join('');
+    const help = (field) => (field.help ? `<small id="question-${escape(field.columnId)}-help">${escape(field.help)}</small>` : '');
+    const questions = (definition.fields || []).map((field) => {
+      // Periodo tem dois campos: um <label for> apontando para um id que nao
+      // existia deixava a pergunta sem nome acessivel. Agora e um fieldset.
+      if (field.type === 'period') return `<fieldset class="form-question form-period-question"><legend>${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</legend>${control(field)}${help(field)}</fieldset>`;
+      return `<div class="form-question ${field.type === 'checkbox' ? 'form-checkbox' : ''}">${field.type === 'checkbox' ? `${control(field)}<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' *' : ''}</label>` : `<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</label>${control(field)}`}${help(field)}</div>`;
+    }).join('');
     return managed ? `${record}${questions}</section>` : `${record}${questions}`;
   }
   function answers(form, definition) {
@@ -79,6 +86,7 @@
       else if (field.type === 'period') {
         const start = String(data.get(`${key}:start`) || '');
         const end = String(data.get(`${key}:end`) || '');
+        if (start && end && end < start) throw new Error(`Em "${field.label}", a data de fim não pode ser anterior à data de início.`);
         if (!editingManaged || start || end) result[key] = start || end ? { start, end } : null;
       } else {
         const value = String(data.get(key) || '').trim();
@@ -125,13 +133,13 @@
   }
   function validateImages(entries) {
     const selected = Array.isArray(entries) ? entries : [];
-    if (selected.length > MAX_IMAGES) throw new Error('Envie no maximo 12 imagens por resposta.');
+    if (selected.length > MAX_IMAGES) throw new Error('Envie no máximo 12 imagens por resposta.');
     let totalBytes = 0;
     for (const entry of selected) {
       const file = entry?.file;
       const size = Number(file?.size || 0);
-      if (size < 1) throw new Error('Uma das imagens selecionadas esta vazia.');
-      if (size > MAX_IMAGE_BYTES) throw new Error('Cada imagem deve ter no maximo 6 MB.');
+      if (size < 1) throw new Error('Uma das imagens selecionadas está vazia.');
+      if (size > MAX_IMAGE_BYTES) throw new Error('Cada imagem deve ter no máximo 6 MB.');
       if (file?.type && !IMAGE_TYPES.has(String(file.type).toLowerCase())) throw new Error('Use imagens JPG, PNG, WebP ou GIF.');
       totalBytes += size;
     }
