@@ -67,9 +67,11 @@ const CONFIG = {
   basePublica: (process.env.ATLAS_BASE_PUBLICA || '').replace(/\/+$/, ''),
   segredo: process.env.ATLAS_SEGREDO_LINK || '',
   maxMB: Number(process.env.ATLAS_MAX_MB || 30),
-  // Origens do navegador autorizadas a chamar o conector. Sem ATLAS_ORIGENS,
-  // vale somente a origem de ATLAS_BASE_PUBLICA (antes era '*').
-  origens: (process.env.ATLAS_ORIGENS || '').split(',').map((v) => v.trim().replace(/\/+$/, '')).filter(Boolean),
+  // Origens do navegador autorizadas a chamar o conector: ATLAS_ORIGENS; na
+  // falta dela, ATLAS_ALLOWED_ORIGINS (a mesma lista da API - o app roda na
+  // origem do Worker e chama o conector de outra origem). Antes era '*'.
+  origens: (process.env.ATLAS_ORIGENS || process.env.ATLAS_ALLOWED_ORIGINS || '')
+    .split(',').map((v) => v.trim().replace(/\/+$/, '')).filter(Boolean),
   // Validade dos links gerados pela acao 'link' (segundos, 60 s a 7 dias).
   validadeLink: Math.min(7 * 86400, Math.max(60, Number(process.env.ATLAS_LINK_VALIDADE_S || 3600) || 3600)),
   // Links legados (sem validade) continuam aceitos, salvo ATLAS_LINK_LEGADO=0.
@@ -85,7 +87,8 @@ for (const obrigatorio of ['apiUrl', 'basePublica', 'segredo']) {
 
 if (!CONFIG.origens.length) {
   try { CONFIG.origens.push(new URL(CONFIG.basePublica).origin); } catch (_) {}
-  console.warn(`[atlas-arquivos] ATLAS_ORIGENS nao definido; CORS liberado apenas para ${CONFIG.origens.join(', ') || '(nenhuma origem)'}`);
+  console.warn(`[atlas-arquivos] ATENCAO: ATLAS_ORIGENS e ATLAS_ALLOWED_ORIGINS vazios; CORS liberado apenas para ${CONFIG.origens.join(', ') || '(nenhuma origem)'}. `
+    + 'Se o Atlas abre em outra origem (ex.: o *.workers.dev), envio, previa e lixeira de anexos VAO FALHAR no navegador. Defina ATLAS_ORIGENS.');
 }
 
 const BLOBS = path.join(CONFIG.dados, 'blobs');

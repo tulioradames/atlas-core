@@ -31,7 +31,8 @@ const crypto = require('node:crypto');
   const child = spawn(process.execPath, [path.join(__dirname, 'server.cjs')], {
     env: { ...process.env, ATLAS_PORTA: String(port), ATLAS_DADOS: data,
       ATLAS_API_URL: `http://127.0.0.1:${api.address().port}`,
-      ATLAS_BASE_PUBLICA: `http://127.0.0.1:${port}`, ATLAS_SEGREDO_LINK: 'integration-test-only' },
+      ATLAS_BASE_PUBLICA: `http://127.0.0.1:${port}`, ATLAS_SEGREDO_LINK: 'integration-test-only',
+      ATLAS_ORIGENS: '', ATLAS_ALLOWED_ORIGINS: 'https://atlas-teste.example.workers.dev' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   try {
@@ -86,11 +87,11 @@ const crypto = require('node:crypto');
     assert.equal((await call('restore', { fileIds: [imageId] })).status, 200);
     assert.equal((await call('preview', { fileId: imageId })).status, 200);
 
-    // CORS: so a origem configurada (por padrao, a de ATLAS_BASE_PUBLICA).
+    // CORS: sem ATLAS_ORIGENS vale ATLAS_ALLOWED_ORIGINS (origem do Worker).
     const foreign = await fetch(`http://127.0.0.1:${port}/conector`, { method: 'OPTIONS', headers: { Origin: 'https://atacante.example' } });
     assert.equal(foreign.headers.get('access-control-allow-origin'), null);
-    const own = await fetch(`http://127.0.0.1:${port}/conector`, { method: 'OPTIONS', headers: { Origin: `http://127.0.0.1:${port}` } });
-    assert.equal(own.headers.get('access-control-allow-origin'), `http://127.0.0.1:${port}`);
+    const app = await fetch(`http://127.0.0.1:${port}/conector`, { method: 'OPTIONS', headers: { Origin: 'https://atlas-teste.example.workers.dev' } });
+    assert.equal(app.headers.get('access-control-allow-origin'), 'https://atlas-teste.example.workers.dev');
     console.log('PASS: links com validade, link legado, lixeira e CORS restrito');
 
     // Raiz do setor: vem da API (pasta da conexao autorizada), nao do navegador.
