@@ -107,6 +107,17 @@ const migration = 'server/atlas-api/sql/011_correcoes_revisao_2026_12.sql';
     throw new Error('001: conta sem senha deveria ser copiada bloqueada e com hash vazio');
   }
 
+  // 001 reaplicada com e-mail repetido (caixa diferente) em auth.users: para
+  // com a lista em vez de pular a conta em silencio.
+  await step('duplicado', "insert into auth.users(id,email,encrypted_password) values ('00000000-0000-0000-0000-0000000000d1','ROOT@example.test','$2a$y')");
+  let duplicateError = '';
+  try { await db.exec(read('server/atlas-api/sql/001_contas_sessoes_atlas.sql')); } catch (error) { duplicateError = error.message; }
+  await db.exec('rollback').catch(() => {});
+  if (!/E-mails repetidos[\s\S]*root@example\.test: 00000000-0000-0000-0000-0000000000d1/.test(duplicateError)) {
+    throw new Error(`001: e-mail repetido deveria interromper com a lista (veio: ${duplicateError || 'sem erro'})`);
+  }
+  await step('limpa duplicado', "delete from auth.users where id = '00000000-0000-0000-0000-0000000000d1'");
+
   const checks = await db.exec(read('tests/fixtures/correcoes-v257-sql-checks.sql'));
   const ok = checks.some((result) => (result.rows || []).some((row) => row.resultado === 'CONFERENCIAS 011 OK'));
   if (!ok) throw new Error('As conferencias da 011 nao chegaram ao fim.');

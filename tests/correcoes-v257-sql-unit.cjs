@@ -16,7 +16,10 @@ function conferir(nome, condicao) {
 const contas = read('server/atlas-api/sql/001_contas_sessoes_atlas.sql');
 const copia = contas.match(/insert into public\.atlas_accounts[\s\S]*?\$copy\$/)?.[0] || '';
 console.log('\n001: copia de contas');
-conferir('reexecutar nao sobrescreve conta ja copiada', /on conflict do nothing/.test(copia) && !/do update/.test(copia));
+conferir('reexecutar nao sobrescreve conta ja copiada', /on conflict \(id\) do nothing/.test(copia) && !/do update/.test(copia));
+conferir('conflito de e-mail nao e engolido: on conflict so por id', !/on conflict do nothing/.test(contas));
+conferir('e-mail repetido interrompe com a lista', /E-mails repetidos impedem copiar contas de auth\.users/.test(contas)
+  && contas.indexOf('E-mails repetidos') < contas.indexOf('insert into public.atlas_accounts\n'));
 conferir('copia tambem contas sem senha (FKs da 002)', !/where[\s\S]*encrypted_password/.test(copia));
 conferir('conta sem senha entra bloqueada', /nullif\(u\.encrypted_password, ''\) is null then 'blocked'/.test(copia));
 
@@ -42,7 +45,10 @@ for (const alvo of ['atlas_v2_restore_deleted_change(bigint)', 'atlas_v2_guard_s
 }
 conferir('1: policies mantem os papeis (alter policy, nao drop/create)', /format\('alter policy %I on public\.%I'/.test(sql));
 conferir('2: feed julga cada linha', /atlas_v2_change_row_visible\(w\.table_name, w\.row_new/.test(sql));
-conferir('2: valores e anexos respeitam a coluna', /atlas_v2_can_column\(nullif\(p_row->>'column_id',''\)::uuid, 'view'\)/.test(sql));
+conferir('2: valores e anexos respeitam a coluna', /v_id := nullif\(p_row->>'column_id',''\)::uuid;[\s\S]{0,400}atlas_v2_can_column\(v_id, 'view'\)/.test(sql));
+conferir('2b: coluna apagada libera o DELETE so para quem ve o quadro, sem o conteudo',
+  /not exists \(select 1 from public\.atlas_v2_columns c where c\.id = v_id\)[\s\S]{0,200}atlas_v2_can_view_board\(p_board\)/.test(sql)
+  && /jsonb_build_object\('id', j\.row_old->'id', 'item_id', j\.row_old->'item_id',/.test(sql));
 conferir('3: automacao do formulario roda com atlas.user_id do publicador',
   /set_config\('atlas\.user_id',f\.published_by::text,true\);\s+if f\.submission_mode/.test(sql));
 conferir('3: contexto do servico restaurado', /set_config\('atlas\.user_id',old_user,true\);\s+return jsonb_build_object\('success'/.test(sql));
