@@ -3,9 +3,10 @@
   const token = location.pathname.replace(/\/+$/, '').split('/').pop();
   let definition;
   let requestId = crypto.randomUUID();
+  let currentLookup = 0;
   const show = (id, visible) => { document.getElementById(id).hidden = !visible; };
-  async function api(method, body) {
-    const response = await fetch(`/formularios/api/${token}`, {
+  async function api(method, body, itemId) {
+    const response = await fetch(`/formularios/api/${token}${itemId ? `/registros/${encodeURIComponent(itemId)}` : ''}`, {
       method, credentials: 'omit', cache: 'no-store',
       ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
     });
@@ -45,6 +46,35 @@
     document.getElementById('form-progress-bar').value = normalized;
     document.getElementById('form-progress-value').textContent = `${normalized}%`;
   }
+  function selectedRecord(form) {
+    if (definition.submissionMode === 'manage') return form.querySelector('[name="__action__"]:checked')?.dataset.target || '';
+    if (definition.submissionMode === 'existing') return form.querySelector('[name="__target__"]:checked')?.value || '';
+    if (definition.submissionMode === 'subitems' && form.querySelector('[name="__action__"]:checked')?.value === 'edit') {
+      return form.querySelector('[data-subitem-action="edit"] [name="__target__"]')?.value || '';
+    }
+    return '';
+  }
+  async function loadCurrent(form) {
+    const lookup = ++currentLookup;
+    const itemId = selectedRecord(form);
+    const status = form.querySelector('.form-current-status');
+    const submit = document.getElementById('form-submit');
+    AtlasFormCore.applyCurrentValues(form, definition, null);
+    if (status) status.hidden = true;
+    if (!itemId) { submit.disabled = false; return; }
+    submit.disabled = true;
+    if (status) { status.textContent = 'Carregando dados do registro...'; status.hidden = false; }
+    try {
+      const snapshot = await api('GET', null, itemId);
+      if (lookup !== currentLookup) return;
+      AtlasFormCore.applyCurrentValues(form, definition, snapshot, token, itemId);
+      if (status) status.hidden = true;
+      submit.disabled = false;
+    } catch (error) {
+      if (lookup !== currentLookup) return;
+      if (status) { status.textContent = `${error.message} Escolha o registro novamente.`; status.hidden = false; }
+    }
+  }
   try {
     if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Confira o link recebido.');
     definition = await api('GET');
@@ -61,6 +91,26 @@
   }
   document.getElementById('public-form').addEventListener('change', (event) => {
     if (event.target.name === '__action__') AtlasFormCore.applyAction(event.currentTarget);
+    if (event.target.name === '__action__' || event.target.name === '__target__') {
+      void loadCurrent(event.currentTarget);
+      if (matchMedia('(max-width: 900px)').matches && event.target.closest('.form-workspace')) {
+        event.currentTarget.querySelector('.form-data-step')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      }
+    }
+  });
+  document.getElementById('public-form').addEventListener('click', (event) => {
+    if (event.target.closest('.form-back-to-records')) event.currentTarget.querySelector('.form-board, .form-targets')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    const preview = event.target.closest('.form-image-preview');
+    if (preview) {
+      const dialog = document.getElementById('form-image-dialog');
+      const image = dialog.querySelector('img');
+      image.src = preview.querySelector('img').src;
+      image.alt = preview.querySelector('img').alt;
+      dialog.showModal();
+    }
+  });
+  document.getElementById('form-image-dialog').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget || event.target.closest('.form-image-dialog-close')) event.currentTarget.close();
   });
   document.getElementById('public-form').addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -92,6 +142,7 @@
       document.getElementById('form-questions').innerHTML = AtlasFormCore.markup(definition);
       document.getElementById('public-form').reset(); requestId = crypto.randomUUID(); progress(0); show('form-progress', false);
       AtlasFormCore.applyAction(document.getElementById('public-form'));
+      await loadCurrent(document.getElementById('public-form'));
       show('form-success', false); show('form-content', true);
       document.querySelector('[name="__action__"]:checked, [name="__target__"]:checked, [name="__name__"]')?.focus();
     } catch (error) {

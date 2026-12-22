@@ -10,8 +10,8 @@ async function formsDatabase() {
   const baseline = fs.readFileSync(path.join(root,'supabase/BASELINE_PRODUCAO.sql'),'utf8');
   const ids = Object.fromEntries(['admin','manager','reader','workspace','module','board','otherBoard','group','otherGroup','text','number','date','select','checkbox','period','email','link','image'].map(key=>[key,randomUUID()]));
   const tables = ['atlas_profiles','atlas_v2_workspaces','atlas_v2_modules','atlas_v2_boards','atlas_v2_groups','atlas_v2_columns','atlas_v2_items','atlas_v2_item_values','atlas_v2_item_history','atlas_v2_access_rules','atlas_v2_board_members','atlas_v2_attachments'];
-  await db.exec(`create role anon; create role authenticated; create role service_role;
-    create schema auth; grant usage on schema auth,public to anon,authenticated,service_role;
+  await db.exec(`create role anon; create role authenticated; create role service_role; create role atlas_api;
+    create schema auth; grant usage on schema auth,public to anon,authenticated,service_role,atlas_api;
     create function auth.uid() returns uuid language sql stable as $$
       select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid; $$;`);
   await db.exec('create function public.atlas_current_user_id() returns uuid language sql stable as $$ select auth.uid(); $$;');
@@ -68,10 +68,16 @@ async function formsDatabase() {
   const managedMigration=fs.readFileSync(path.join(root,'supabase/ATLAS_V2_5_6_2_FORMULARIOS_ELEMENTOS.sql'),'utf8');
   await db.exec(managedMigration);
   await db.exec(managedMigration);
+  const currentValuesMigration=fs.readFileSync(path.join(root,'supabase/ATLAS_V2_5_6_2_FORMULARIOS_VALORES_ATUAIS.sql'),'utf8');
+  await db.exec(currentValuesMigration);
+  await db.exec(currentValuesMigration);
+  const previewMigration=fs.readFileSync(path.join(root,'supabase/ATLAS_V2_5_6_4_FORMULARIOS_PREVIAS.sql'),'utf8');
+  await db.exec(previewMigration);
+  await db.exec(previewMigration);
   async function rpc(name,parameters,role='service_role',uid=null) {
-    const allowed=new Set(['atlas_v2_save_public_form','atlas_v2_close_public_form','atlas_v2_public_form_counts','atlas_v2_public_form_definition','atlas_v2_submit_public_form','atlas_v2_public_form_image_metadata','atlas_v2_public_form_submission_status','atlas_v2_form_image_cleanup_candidates','atlas_v2_finalize_form_image_cleanup','atlas_v2_delete_form_images']);
+    const allowed=new Set(['atlas_v2_save_public_form','atlas_v2_close_public_form','atlas_v2_public_form_counts','atlas_v2_public_form_definition','atlas_v2_public_form_item_values','atlas_v2_public_form_item_image','atlas_v2_submit_public_form','atlas_v2_public_form_image_metadata','atlas_v2_public_form_submission_status','atlas_v2_form_image_cleanup_candidates','atlas_v2_finalize_form_image_cleanup','atlas_v2_delete_form_images']);
     if(!allowed.has(name))throw new Error('Unexpected RPC');
-    if(!['anon','authenticated','service_role'].includes(role))throw new Error('Unexpected role');
+    if(!['anon','authenticated','service_role','atlas_api'].includes(role))throw new Error('Unexpected role');
     await db.exec('begin');
     try {
       await db.query("select set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)",[uid||'',JSON.stringify({role,...(uid?{sub:uid}:{})})]);

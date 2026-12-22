@@ -15,11 +15,12 @@ async function expectSuccess(page) {
   assert.equal(await page.locator('#form-error').isVisible(), false, await page.locator('#form-error').textContent());
 }
 (async()=>{
-  const {db,ids,rpc,save}=await formsDatabase();
+  const {db,ids,rpc,save,config}=await formsDatabase();
   const root=path.resolve(__dirname,'..');
   fs.mkdirSync(path.join(root,'test-results'),{recursive:true});
   const form=await save({title:'Solicitacao de visita tecnica',description:'Informe os dados para a equipe de campo.'});
-  const server=createFormsServer({rpc});
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==','base64');
+  const server=createFormsServer({rpc,operationalStorage:{async download(){return png;}}});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const base=`http://127.0.0.1:${server.address().port}`;
   const executablePath=['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p=>fs.existsSync(p));
@@ -47,12 +48,40 @@ async function expectSuccess(page) {
     const existingParent=randomUUID();const existingChild=randomUUID();
     await db.query(`insert into atlas_v2_items(id,board_id,group_id,parent_item_id,nome,ordem) values
       ($1,$3,$4,null,'Elemento publicado',0),($2,$3,$4,$1,'Subelemento publicado',0)`,[existingParent,existingChild,ids.board,ids.group]);
-    const existingForm=await save({title:'Atualizacao de registro',description:'Escolha o registro correto.',submissionMode:'existing'});
+    await db.query('insert into atlas_v2_item_values(item_id,column_id,valor) values($1,$2,$3::jsonb),($1,$4,$5::jsonb),($1,$6,$7::jsonb)',
+      [existingChild,ids.text,JSON.stringify('Valor salvo no Atlas'),ids.number,'0',ids.checkbox,'false']);
+    const locationId=randomUUID();
+    await db.query('insert into atlas_v2_columns(id,board_id,nome,tipo) values($1,$2,$3,$4)',[locationId,ids.board,'Localizacao','location']);
+    await db.query('insert into atlas_v2_item_values(item_id,column_id,valor) values($1,$2,$3::jsonb)',[existingChild,locationId,JSON.stringify('-7.12, -35.88')]);
+    const imageId=randomUUID();
+    await db.query('insert into atlas_v2_attachments(id,item_id,column_id,file_id,nome,mime_type) values($1,$2,$3,$4,$5,$6)',[imageId,existingChild,ids.image,'imagem-teste','Foto do Atlas.png','image/png']);
+    const existingForm=await save({title:'Atualizacao de registro',description:'Escolha o registro correto.',submissionMode:'existing',fields:[...config.fields,{columnId:locationId,type:'location',label:'Localizacao',required:false,help:''}]});
     for(const width of [320,1440]){
       const page=await browser.newPage({viewport:{width,height:900}});page.on('pageerror',error=>errors.push(error.message));
       await page.goto(`${base}/formularios/${existingForm.token}`);await page.locator('#form-content').waitFor({state:'visible'});
       assert.equal(await page.locator('[name="__name__"]').count(),0);assert((await page.locator('[name="__target__"]').count())>=2);
       await page.getByText('Subelemento publicado',{exact:true}).click();
+      await page.locator(`[data-current-for="${ids.text}"]`).waitFor({state:'visible'});
+      if(width===1440){
+        const columns=await page.evaluate(()=>{const left=document.querySelector('.form-workspace > .form-targets').getBoundingClientRect();const right=document.querySelector('.form-workspace > .form-data-step').getBoundingClientRect();return {leftRight:left.right,rightLeft:right.left};});
+        assert(columns.leftRight<columns.rightLeft,'Record selector and fields must be side by side');
+      }else{
+        assert.equal(await page.locator('.form-back-to-records').isVisible(),true);
+      }
+      assert.match(await page.locator(`[data-current-for="${ids.text}"]`).textContent(),width===320?/Valor salvo no Atlas/:/Preenchido no layout 320/);
+      assert.match(await page.locator(`[data-current-for="${ids.number}"]`).textContent(),/No Atlas: 0/);
+      assert.match(await page.locator(`[data-current-for="${ids.checkbox}"]`).textContent(),/No Atlas: Não/);
+      assert.match(await page.locator('.form-current-name').textContent(),/Subelemento publicado/);
+      const map=page.locator(`[data-current-for="${locationId}"] iframe`);
+      assert.match(await map.getAttribute('src'),/maps\.google\.com\/maps\?q=-7\.12%2C-35\.88/);
+      const photo=page.locator(`[data-current-for="${ids.image}"] img`);
+      await photo.waitFor();
+      await page.waitForFunction((id)=>document.querySelector(`[data-current-for="${id}"] img`)?.naturalWidth===1,ids.image);
+      assert.match(await photo.getAttribute('src'),new RegExp(imageId));
+      await page.locator(`[data-current-for="${ids.image}"] .form-image-preview`).click();
+      assert.equal(await page.locator('#form-image-dialog').isVisible(),true);
+      await page.locator('.form-image-dialog-close').click();
+      assert.equal(await page.locator(`[name="${ids.text}"]`).inputValue(),'');
       await page.locator(`[name="${ids.text}"]`).fill(`Preenchido no layout ${width}`);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       await page.screenshot({path:path.join(root,`test-results/forms-existing-${width}.png`),fullPage:true});
@@ -99,11 +128,18 @@ async function expectSuccess(page) {
       await subpage.locator(`[name="__action__"][value="edit_subitem"][data-target="${existingChild}"]`).check();
       assert.equal(await subpage.locator('[data-record-action="create_subitem"] [name="__parent__"]').isDisabled(),true);
       assert.equal(await subpage.locator('[data-record-action="edit_subitem"] [name="__target__"]').inputValue(),existingChild);
+      await subpage.locator(`[data-current-for="${ids.text}"]`).waitFor({state:'visible'});
+      assert.match(await subpage.locator(`[data-current-for="${ids.text}"]`).textContent(),/Preenchido no layout 1440/);
+      assert.equal(await subpage.locator(`[name="${ids.text}"]`).inputValue(),'');
+      await subpage.setViewportSize({width:1440,height:900});
+      await subpage.screenshot({path:path.join(root,'tests/forms-managed-current-desktop.png'),fullPage:true});
+      await subpage.setViewportSize({width,height:900});
       await subpage.locator('[name="'+ids.text+'"]').fill('Editado pelo link '+width);
       await subpage.locator('#form-submit').click();await expectSuccess(subpage);
       assert.equal((await db.query('select valor from atlas_v2_item_values where item_id=$1 and column_id=$2',[existingChild,ids.text])).rows[0].valor,'Editado pelo link '+width);
       await subpage.locator('#form-again').click();await subpage.waitForFunction(()=>!document.getElementById('form-again').disabled&&!document.getElementById('form-content').hidden);
       await subpage.locator(`[name="__action__"][value="edit_subitem"][data-target="${existingChild}"]`).check();
+      await subpage.waitForFunction(id=>document.querySelector('[data-record-action="edit_subitem"] [name="__target__"]')?.value===id,existingChild);
       assert.equal(await subpage.locator('[data-record-action="edit_subitem"] [name="__target__"]').inputValue(),existingChild);
       await subpage.locator('[data-record-action="edit_subitem"] [name="__name_edit__"]').fill('Nome ajustado '+width);
       assert.equal(await subpage.locator('[name="'+ids.text+'"]').getAttribute('required'),null);
@@ -113,6 +149,28 @@ async function expectSuccess(page) {
       assert.equal((await db.query('select nome from atlas_v2_items where id=$1',[existingChild])).rows[0].nome,'Nome ajustado '+width);
       assert.equal((await db.query('select valor from atlas_v2_item_values where item_id=$1 and column_id=$2',[existingChild,ids.text])).rows[0].valor,'Editado pelo link '+width);
       await subpage.close();
+    }
+    for(let index=0;index<36;index++){
+      await db.query('insert into atlas_v2_items(id,board_id,group_id,nome,ordem) values($1,$2,$3,$4,$5)',
+        [randomUUID(),ids.board,ids.group,`Registro longo ${index}`,index+1]);
+    }
+    const longForm=await save({title:'Lista extensa',submissionMode:'manage'});
+    for(const width of [320,1440]){
+      const listPage=await browser.newPage({viewport:{width,height:900}});
+      await listPage.goto(`${base}/formularios/${longForm.token}`);
+      await listPage.locator('.form-board-new').waitFor({state:'visible'});
+      const layout=await listPage.locator('.form-board').evaluate(board=>{
+        board.scrollTop=board.scrollHeight;
+        const button=board.querySelector('.form-board-new');
+        const bounds=board.getBoundingClientRect();
+        const buttonBounds=button.getBoundingClientRect();
+        return {scrollTop:board.scrollTop,boardTop:bounds.top,boardBottom:bounds.bottom,buttonTop:buttonBounds.top,buttonBottom:buttonBounds.bottom,position:getComputedStyle(button).position};
+      });
+      assert(layout.scrollTop>0,`The ${width}px record list must scroll`);
+      assert.equal(layout.position,'sticky');
+      assert(layout.buttonTop>=layout.boardTop-1 && layout.buttonBottom<=layout.boardBottom+1,
+        `New element must stay visible in the ${width}px record list: ${JSON.stringify(layout)}`);
+      await listPage.close();
     }
     const legacyForm=await save({title:'Link antigo',submissionMode:'subitems'});
     const legacyPage=await browser.newPage();

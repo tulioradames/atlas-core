@@ -7,7 +7,7 @@ const { formsDatabase } = require('./helpers/forms-database.cjs');
   const { db, ids, rpc, save, config } = await formsDatabase();
   try {
     const fields = config.fields.map((field) => field.columnId === ids.image ? { ...field, required: true } : field);
-    const form = await save({ fields });
+    const form = await save({ fields, submissionMode: 'manage' });
     const requestId = randomUUID();
     const attachmentId = randomUUID();
     const accessToken = 'a'.repeat(64);
@@ -21,7 +21,7 @@ const { formsDatabase } = require('./helpers/forms-database.cjs');
       size: 1024,
       viewUrl: `https://forms.example.test/formularios/imagens/${accessToken}`,
     };
-    const answers = { __name__: 'Joao Pessoa', [ids.text]: 'Vistoria recebida' };
+    const answers = { __action__: 'create_element', __name__: 'Joao Pessoa', [ids.text]: 'Vistoria recebida' };
     await assert.rejects(
       () => rpc('atlas_v2_submit_public_form', { p_token: form.token, p_request_id: randomUUID(), p_answers: answers, p_uploads: [] }),
       /Envie pelo menos uma imagem/,
@@ -35,6 +35,11 @@ const { formsDatabase } = require('./helpers/forms-database.cjs');
     assert.equal(attachment.storage_connection_id, null);
     const metadata = await rpc('atlas_v2_public_form_image_metadata', { p_token: accessToken });
     assert.equal(metadata.storagePath, upload.storagePath);
+    const itemId = attachment.item_id;
+    const preview = await rpc('atlas_v2_public_form_item_image', { p_token: form.token, p_item_id: itemId, p_attachment_id: attachmentId }, 'atlas_api');
+    assert.equal(preview.source, 'form');
+    assert.equal(preview.storagePath, upload.storagePath);
+    assert.equal((await rpc('atlas_v2_public_form_item_values', { p_token: form.token, p_item_id: itemId }, 'atlas_api')).imageAttachments[ids.image][0].id, attachmentId);
     const replay = await rpc('atlas_v2_submit_public_form', { p_token: form.token, p_request_id: requestId, p_answers: answers, p_uploads: [{ broken: true }] });
     assert.equal(replay.replayed, true);
 

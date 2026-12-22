@@ -1,7 +1,7 @@
 (function atlasV2Official() {
   'use strict';
 
-window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
+window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
 
   // ---------------------------------------------------------------------------
   // VERSAO DOS ARQUIVOS WEB - fonte unica.
@@ -15,13 +15,34 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.5.7-correcoes-revisao';
+  const ATLAS_BUILD = '2.6.0-completa-oficial-r1';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
   // publicada precisa ser registrada aqui antes do deploy.
   // Ordem: mais recente primeiro.
   const CHANGELOG = [
+    {
+      version: 'V2.6.0 Oficial',
+      date: '2026-12-22',
+      notes: [
+        'Importação: cada pasta com arquivos cria ou atualiza um registro no setor escolhido. Confira imagens, textos e anexos antes de enviar.',
+        'Interface: a Íris agora conversa com um modelo local. No modo Conversa livre, você pode discutir ideias sem acionar tarefas. As respostas aparecem aos poucos e podem ser interrompidas.',
+        'Interface: a Íris guarda conversas e resultados de ações sem expiração de 24 horas. Consulte o histórico privado por assunto ou apague a conversa do quadro.',
+        'Interface: Íris lembra o agrupamento preferido e o último painel confirmado por quadro.',
+        'Interface: a assistente agora se chama Íris e tem um ícone de robô com o selo IA na barra superior.',
+        'Quadros: Atlas IA cria seções dinâmicas no painel a partir de pedidos em linguagem natural, com indicadores, gráficos e listas por setor ou status.',
+        'Quadros: Atlas IA resume o quadro ou a seleção, identifica atrasos e nomes repetidos, calcula somas e médias e altera status após confirmação.',
+        'Interface: Atlas IA consulta o manual e sugere mapeamentos de colunas no servidor local, sem enviar perguntas ou cabeçalhos à Groq.',
+        'Quadros: o assistente agrupa registros repetidos por setor e usa uma coluna para nomear os subelementos, com prévia antes de confirmar.',
+        'Quadros: a importação preserva os valores de status e listas. A revisão opcional com IA sugere mapeamentos pelos cabeçalhos.',
+        'Interface: o assistente pode propor ações no quadro aberto, com confirmação e verificação de permissões.',
+        'Quadros: indicadores e listas do painel podem considerar somente subelementos, sem contar os elementos principais.',
+        'Interface: ícones de adicionar e editar cartões centralizados no painel.',
+        'Quadros: o painel ganhou setores próprios, indicadores com escopo por setor ou elementos escolhidos, lista de registros e cartões de observação.',
+        'Interface: setores e cartões do painel podem ser editados e reordenados sem alterar os registros do quadro.',
+      ],
+    },
     {
       version: 'V2.5.7 Oficial',
       date: '2026-12-11',
@@ -31,6 +52,51 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
         'Sincronização robusta: alterações que falham por falta de conexão são reenviadas sozinhas e avisadas ao fechar a aba.',
         'Cálculo ao vivo: fórmulas recalculam com alterações em tempo real; calendário, números com vírgula e KMZ com tipo principal corrigidos.',
         'Interface: confirmação antes de remover anexo, excluir coluna ou fechar formulário preenchido; textos com acentuação revisada.',
+      ],
+    },
+    {
+      version: 'V2.5.6.8 Homologação',
+      date: '2026-12-09',
+      notes: [
+        'Conta: a exclusão agora preserva os formulários ao transferi-los para a conta Root e remove conta e perfil na mesma operação.',
+      ],
+    },
+    {
+      version: 'V2.5.6.7 Homologação',
+      date: '2026-12-07',
+      notes: [
+        'Quadros: arraste um registro pela alça e solte acima ou abaixo de outro do mesmo nível para alterar sua posição. A nova ordem é confirmada no servidor antes de aparecer na tela.',
+      ],
+    },
+    {
+      version: 'V2.5.6.6 Homologação',
+      date: '2026-12-04',
+      notes: [
+        'Imagens: fotos enviadas pelo quadro são armazenadas na resolução e no formato originais, sem recompressão.',
+      ],
+    },
+    {
+      version: 'V2.5.6.5 Oficial',
+      date: '2026-12-02',
+      notes: [
+        'Formulários: Novo elemento permanece visível ao percorrer uma lista longa de registros.',
+      ],
+    },
+    {
+      version: 'V2.5.6.4 Oficial',
+      date: '2026-12-02',
+      notes: [
+        'Formulários: nome, descrição e demais valores salvos aparecem junto aos campos publicados.',
+        'Formulários: localizações exibem mapa e imagens exibem miniaturas ampliáveis, inclusive arquivos do servidor.',
+        'Formulários: a conta do serviço agora tem permissão para consultar os valores atuais.',
+      ],
+    },
+    {
+      version: 'V2.5.6.3 Oficial',
+      date: '2026-12-02',
+      notes: [
+        'Formulários: escolha o registro e preencha os campos lado a lado no computador; no celular, a seleção leva direto aos dados.',
+        'Formulários: ao editar, os valores já salvos nas perguntas publicadas aparecem ao lado dos campos.',
       ],
     },
     {
@@ -3068,6 +3134,10 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   // descartada como "atualizacao concorrente" - culpando um outro usuario
   // que nao existia. Nome, descricao, acesso, coluna de prazo e alerta
   // antecipado nunca chegaram ao banco por causa disso.
+  function remoteColumnRow(boardEntry,columnEntry,columnOrder) {
+    return { id: columnEntry.id, board_id: boardEntry.id, nome: columnEntry.name, tipo: columnEntry.type, configuracoes: { ...deepClone(columnEntry.settings || {}), options: deepClone(columnEntry.options || []), formula: columnEntry.formula || '', format: columnEntry.format || 'number', decimals: Number(columnEntry.decimals ?? 2), versionado: columnEntry.versioned === true }, largura: Number(columnEntry.width || 160), obrigatorio: Boolean(columnEntry.required), ativo: columnEntry.active !== false, ordem: columnEntry.order ?? columnOrder };
+  }
+
   function remoteRows(data = runtime.data) {
     const rows = {
       atlas_v2_storage_connections: [], atlas_v2_workspaces: [], atlas_v2_modules: [], atlas_v2_boards: [],
@@ -3095,7 +3165,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
         (module.boards || []).forEach((boardEntry, boardOrder) => {
           rows.atlas_v2_boards.push({ id: boardEntry.id, module_id: module.id, nome: boardEntry.name, descricao: boardEntry.description || '', icone: boardEntry.icon || 'table-2', tipo_acesso: boardEntry.access || 'main', origem: boardEntry.origin || (boardEntry.official ? 'official' : 'custom'), configuracoes: deepClone(boardEntry.settings || {}), oficial: Boolean(boardEntry.official), ativo: boardEntry.active !== false, ordem: boardEntry.order ?? boardOrder, storage_connection_id: boardEntry.storageConnectionId || null });
           (boardEntry.groups || []).forEach((groupEntry, groupOrder) => rows.atlas_v2_groups.push({ id: groupEntry.id, board_id: boardEntry.id, nome: groupEntry.name, cor: groupEntry.color || '#0f6cbd', recolhido: Boolean(groupEntry.collapsed), ordem: groupEntry.order ?? groupOrder }));
-          (boardEntry.columns || []).forEach((columnEntry, columnOrder) => rows.atlas_v2_columns.push({ id: columnEntry.id, board_id: boardEntry.id, nome: columnEntry.name, tipo: columnEntry.type, configuracoes: { ...deepClone(columnEntry.settings || {}), options: deepClone(columnEntry.options || []), formula: columnEntry.formula || '', format: columnEntry.format || 'number', decimals: Number(columnEntry.decimals ?? 2), versionado: columnEntry.versioned === true }, largura: Number(columnEntry.width || 160), obrigatorio: Boolean(columnEntry.required), ativo: columnEntry.active !== false, ordem: columnEntry.order ?? columnOrder }));
+          (boardEntry.columns || []).forEach((columnEntry, columnOrder) => rows.atlas_v2_columns.push(remoteColumnRow(boardEntry,columnEntry,columnOrder)));
           const columnTypes = new Map((boardEntry.columns || []).map((columnEntry) => [columnEntry.id, columnEntry.type]));
           flattenRemoteItems(boardEntry).forEach(({ item: itemEntry, parentId, groupId, order }) => {
             rows.atlas_v2_items.push({ id: itemEntry.id, board_id: boardEntry.id, group_id: groupId || null, parent_item_id: parentId, nome: itemEntry.name || 'Novo item', ordem: itemEntry.order ?? order, arquivado: Boolean(itemEntry.archived) });
@@ -4629,12 +4699,361 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     return false;
   }
 
+  function hierarchyPreview(context, column) {
+    const sets = [], skipped = [];
+    for (const sector of context.board.groups) {
+      if (!columnAppliesToGroup(column, sector.id)) continue;
+      const scope = { ...context, groupId: sector.id, columnId: column.id };
+      if (!hasPermission('view', scope)) continue;
+      const buckets = new Map();
+      for (const row of sector.items) {
+        if (row.archived || !row.name.trim() || !hasPermission('view', { ...scope, itemId: row.id })) continue;
+        const key = row.name.trim().toLocaleLowerCase('pt-BR');
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(row);
+      }
+      for (const rows of buckets.values()) {
+        if (rows.length < 2) continue;
+        const names = rows.map(row => {
+          const raw = row.values?.[column.id];
+          return ['string','number'].includes(typeof raw) ? String(raw).trim() : '';
+        });
+        const title = sector.name + ' / ' + rows[0].name;
+        const reason = !hasPermission('create', { ...context, groupId: sector.id }) || rows.some(row => !hasPermission('edit', { ...context, groupId: sector.id, itemId: row.id }))
+          ? 'sem permissão' : rows.some(row => row.subitems?.length) ? 'hierarquia existente'
+          : names.some(name => !name || name.length > 200) ? 'nome vazio ou longo demais' : '';
+        if (reason) skipped.push(title + ': ' + reason);
+        else sets.push({ sector, rows, names, title });
+      }
+    }
+    const signature = JSON.stringify(sets.map(s => [s.sector.id, s.title, s.rows.map(r => [r.id, r.name, r.order]), s.names]));
+    return { sets, skipped, signature };
+  }
+
+  function prepareHierarchy(context, question, allowed) {
+    const text = normalizeSearchText(question).replace(/[^a-z0-9]+/g, ' ');
+    const matches = context.board.columns.filter(c => ['text','number','status','select'].includes(c.type)
+      && (' ' + text + ' ').includes(' ' + normalizeSearchText(c.name).replace(/[^a-z0-9]+/g, ' ').trim() + ' '));
+    const specific = matches.filter(c => !matches.some(other => other !== c && other.name.length > c.name.length &&
+      (' ' + normalizeSearchText(other.name) + ' ').includes(' ' + normalizeSearchText(c.name) + ' ')));
+    if (specific.length !== 1) return { info: 'Indique uma única coluna de texto, número ou lista para nomear os subelementos. Ex.: “Agrupe registros repetidos e use Nome POP como subelemento”.' };
+    const column = specific[0];
+    const { sets, skipped, signature } = hierarchyPreview(context, column);
+    const count = sets.reduce((n, s) => n + s.rows.length, 0);
+    const notes = skipped.length ? '\nSem alteração: ' + skipped.length + '. ' + skipped.slice(0, 3).join('; ') : '';
+    if (!sets.length) return { info: 'Nenhum registro repetido apto para agrupar neste quadro.' + notes };
+    const examples = sets.slice(0, 4).map(s => s.title + ' → ' + s.names.slice(0, 4).join(', ') + (s.names.length > 4 ? '…' : ''));
+    return {
+      title: context.board.name + ': criar ' + sets.length + ' registro(s) principal(is) e transformar ' + count +
+        ' linhas originais em subelementos usando “' + column.name + '”? Todos os setores, inclusive linhas fora do filtro. Os novos nomes ficarão visíveis a quem puder ver os registros.\n' +
+        examples.join('\n') + (sets.length > 4 ? '\nMais ' + (sets.length - 4) + ' grupos.' : '') + notes,
+      async run() {
+        if (!allowed() || !await confirmServerConnection() || !allowed()) throw new Error();
+        const remote = runtime.remoteMode;
+        if (remote && (runtime.remoteSyncing || !await syncRemoteData())) return 'Aguarde a sincronização e peça outra prévia.';
+        const valid = () => {
+          if (!allowed() || !context.board.columns.includes(column)) return false;
+          const latest = hierarchyPreview(context, column);
+          return latest.signature === signature && latest.sets.every((s, i) => s.sector === sets[i].sector && s.rows.every((r, j) => r === sets[i].rows[j]));
+        };
+        if (!valid()) return 'O quadro mudou. Peça uma nova prévia.';
+        const changes = [], replacements = new Map();
+        for (const { sector, rows, names } of sets) {
+          const parent = item(id('item'), sector.id, rows[0].name, {});
+          parent.order = rows[0].order ?? sector.items.indexOf(rows[0]);
+          parent.subitemsExpanded = true;
+          changes.push({ ...remoteItemRowForAttachment(context, { item: parent, group: sector }), ordem: parent.order });
+          rows.forEach((row, i) => {
+            changes.push({ ...remoteItemRowForAttachment(context, { item: row, group: sector, parent }), ordem: i, nome: names[i] });
+            replacements.set(row.id, i === 0 ? parent : null);
+          });
+        }
+        if (remote) {
+          const children = changes.filter(r => r.parent_item_id);
+          const conflicts = await verifyRemoteSyncConflicts('atlas_v2_items', children, [], runtime.remoteRows?.atlas_v2_items);
+          for (let i = 0; i < children.length; i += 75) {
+            const batch = children.slice(i, i + 75);
+            const { data: values, error } = await runtime.authClient.from('atlas_v2_item_values')
+              .select('item_id,valor').eq('column_id', column.id).in('item_id', batch.map(r => r.id));
+            if (error) throw error;
+            const names = new Map(values.map(v => [v.item_id, String(v.valor).trim()]));
+            if (batch.some(r => names.get(r.id) !== r.nome)) return 'A coluna mudou. Atualize o quadro antes de agrupar.';
+          }
+          if (conflicts.length || !valid()) return 'Dados alterados. Atualize o quadro antes de agrupar.';
+          const { data, error } = await runtime.authClient.rpc('atlas_v2_apply_sync_batch', { p_changes: { atlas_v2_items: changes }, p_removals: {} });
+          if (error || !data?.success || Number(data.applied) !== changes.length) return 'Gravação não confirmada. Atualize o quadro antes de tentar novamente.';
+          if (!valid()) return 'O quadro mudou durante a gravação. Recarregue para conferir o resultado.';
+          changes.forEach(row => replaceRemoteBaselineRow('atlas_v2_items', row));
+        }
+        for (const { rows, names } of sets) {
+          const parent = replacements.get(rows[0].id);
+          parent.subitems = rows;
+          rows.forEach((row, i) => Object.assign(row, { name: names[i], order: i, parentId: parent.id }));
+          runtime.loadedItemValues.add(parent.id);
+        }
+        for (const sector of new Set(sets.map(s => s.sector))) {
+          sector.items = sector.items.map(r => replacements.has(r.id) ? replacements.get(r.id) : r).filter(Boolean);
+        }
+        runtime.selectedItems.clear();
+        saveData('Registros agrupados pelo assistente', { remote: !remote });
+        render();
+        return 'Agrupamento concluído: ' + sets.length + ' principais e ' + count + ' subelementos.';
+      },
+    };
+  }
+
+  async function prepareBoardOperation(context, question, allowed) {
+    const board = context.board;
+    const q = normalizeSearchText(question).replace(/[.!?]+$/, '');
+    const edit = q.match(/^(?:por favor,? )?(?:altere|alterar|mude|mudar|defina|definir|atualize|atualizar) (?:o )?status (?:dos?|das?) (?:itens |elementos |registros |linhas )?selecionad[oa]s? (?:para|como) (.+)$/);
+    const invalid = { info: 'Selecione as linhas e peça, por exemplo: “Altere o status dos selecionados para Concluído”.' };
+    if (!edit && /^(?:por favor,? )?(?:alter|mud|defin|atualiz)/.test(q)) return invalid;
+    const selected = Boolean(edit) || /\b(selecao|selecionad\w*)\b/.test(q);
+    const selectedIds = new Set(runtime.selectedItems);
+    if (selected && !selectedIds.size) return invalid;
+    const sameSelection = () => !selected || (selectedIds.size === runtime.selectedItems.size && [...selectedIds].every(key => runtime.selectedItems.has(key)));
+    if (runtime.remoteMode && !await ensureBoardViewData(board, { full: true, renderAfter: false })) return { info: 'Não consegui carregar todos os dados. Tente novamente.' };
+    if (!allowed() || !sameSelection()) return { info: 'Quadro ou seleção alterados. Repita o pedido.' };
+    const rows = flatBoardItems(board).filter(r => !r.item.archived && (!selected || selectedIds.has(r.item.id))
+      && (edit || !/\bsub[ -]?(itens|elementos)\b/.test(q) || r.parent));
+    if (!rows.length) return { info: 'Nenhum registro disponível neste recorte.' };
+    const can = (r,c,permission) => {
+      const scope = { ...context, groupId:r.group.id, itemId:r.item.id };
+      return columnAppliesToGroup(c,r.group.id) && hasPermission(permission,scope) &&
+        hasPermission(permission,{...context,groupId:r.group.id,columnId:c.id}) &&
+        hasPermission(permission,{...scope,columnId:c.id});
+    };
+    const label = r => [r.group.name, r.parent?.name, r.item.name].filter(Boolean).join(' / ');
+    const prefix = board.name + ' · ' + (selected ? 'seleção' : 'todos os setores, sem filtros') + ' · ' + rows.length + ' registro(s)\n';
+    if (edit) {
+      if (rows.length !== selectedIds.size || rows.length > 25) return { info:'Selecione entre 1 e 25 registros visíveis e ativos.' };
+      const target = edit[1].replace(/^["“]|["”]$/g, '');
+      const changes = [];
+      for (const row of rows) {
+        const statuses = board.columns.filter(c => c.type === 'status' && can(row,c,'view'));
+        if (statuses.length !== 1 || !can(row,statuses[0],'edit')) return { info:'Cada linha deve ter uma única coluna de status visível e editável. Nenhuma alteração feita.' };
+        const column = statuses[0];
+        const choices = normalizeStatusOptions(column.options).filter(o => normalizeSearchText(o.label) === target);
+        if (choices.length !== 1) return { info:'Status não encontrado ou ambíguo em ' + label(row) + '. Opções: ' + normalizeStatusOptions(column.options).map(o => o.label).join(', ') };
+        const next = choices[0].label, before = row.item.values?.[column.id] ?? '';
+        if (statusSkipsStep(column,before,next)) return { info:'A mudança pularia uma etapa em ' + label(row) + '. Revise pela tabela.' };
+        if (before !== next) changes.push({ row, column, next, before, path:label(row) });
+      }
+      if (!changes.length) return { info:'Todos os registros selecionados já estão nesse status.' };
+      const revision = runtime.dataRevision;
+      return {
+        title: prefix + changes.map(c => c.path + ': ' + (c.before || 'em branco') + ' → ' + c.next).join('\n') +
+          '\nConfirmar ' + changes.length + ' alteração(ões)? As automações do quadro poderão ser acionadas.',
+        async run() {
+          const valid = () => allowed() && sameSelection() && changes.every(({row,column,before,path}) =>
+            board.columns.includes(column) && findItem(board,row.item.id)?.item === row.item && !row.item.archived &&
+            label(row) === path && can(row,column,'edit') && can(row,column,'view') && (row.item.values?.[column.id] ?? '') === before);
+          if (!await confirmServerConnection() || !valid() || runtime.dataRevision !== revision) return 'A prévia expirou. Confira o quadro e repita o pedido.';
+          if (runtime.remoteMode) {
+            const values = await fetchCurrentRemoteRows('atlas_v2_item_values',changes.map(c=>({item_id:c.row.item.id})));
+            if (!valid() || changes.some(c => (values.find(v => v.item_id === c.row.item.id && v.column_id === c.column.id)?.valor ?? '') !== c.before))
+              return 'Os valores mudaram. Atualize o quadro e repita o pedido.';
+          }
+          let count = 0;
+          for (const {row,column,before,next,path} of changes) {
+            const found = findItem(board,row.item.id);
+            if (!allowed() || !sameSelection() || found?.item !== row.item || row.item.archived || !board.columns.includes(column) ||
+                !can(row,column,'edit') || !can(row,column,'view') || label(found) !== path || (row.item.values?.[column.id] ?? '') !== before) break;
+            try {
+              if (runtime.remoteMode) {
+                if (!await commitRemoteItemValueChange(context,found,column,before,next)) break;
+              } else if (authTestMode()) row.item.values[column.id] = next;
+              else break;
+              count++;
+            } catch { break; }
+          }
+          if (allowed()) render();
+          return count + ' de ' + changes.length + ' alterações confirmadas.' + (count === changes.length ? '' : ' Operação interrompida. Confira a tabela antes de tentar de novo.');
+        },
+      };
+    }
+    const metric = q.match(/\b(soma|some|somar|media)\b/);
+    if (metric) {
+      const cols = board.columns.filter(c => ['number','currency','percentage'].includes(c.type) &&
+        (' ' + q.replace(/["“”]/g,'') + ' ').includes(' ' + normalizeSearchText(c.name) + ' ') && rows.some(r=>can(r,c,'view')));
+      if (cols.length !== 1) return { info:'Indique uma coluna numérica pelo nome. Ex.: “Some a coluna Valor”.' };
+      const col = cols[0];
+      const values = rows.filter(r=>can(r,col,'view')).map(r=>r.item.values?.[col.id]).filter(v=>v != null && String(v).trim() !== '').map(v=>typeof v === 'number' ? v : parseImportNumber(v)).filter(Number.isFinite);
+      if (!values.length) return { info: 'Não há números preenchidos nessa coluna.' };
+      const average = metric[1] === 'media';
+      const result = values.reduce((a,b)=>a+b,0) / (average ? values.length : 1);
+      return { info: prefix + (average ? 'Média' : 'Soma') + ' de ' + col.name + ': ' + result.toLocaleString('pt-BR',{maximumFractionDigits:4}) + ' (' + values.length + ' valores).' };
+    }
+    const names = new Map(), late = [], counts = new Map(), sectors = new Map();
+    let done = 0, blank = 0, assessed = 0;
+    for (const r of rows) {
+      const key = JSON.stringify([r.group.id,r.parent?.id,normalizeSearchText(r.item.name)]);
+      if (!sectors.has(r.group.id)) sectors.set(r.group.id, { name:r.group.name, total:0, late:0 });
+      const sector = sectors.get(r.group.id);
+      sector.total++;
+      if (!names.has(key)) names.set(key,{path:label(r),count:0});
+      names.get(key).count++;
+      const columns = board.columns.filter(c => ['date','status'].includes(c.type) && can(r,c,'view'));
+      const status = columns.find(c=>c.type === 'status');
+      const scoped = {columns,settings:board.settings};
+      if (status) {
+        const value = r.item.values?.[status.id];
+        assessed++;
+        if (!value) blank++;
+        if (itemIsCompleted(scoped,r.item)) done++;
+        counts.set(value || 'Sem status',(counts.get(value || 'Sem status') || 0)+1);
+      }
+      const sla = boardSlaState(scoped,r.item);
+      if (sla?.level === 'late') {
+        sector.late++;
+        late.push({days:sla.days,path:label(r)});
+      }
+    }
+    const duplicates = [...names.values()].filter(n=>n.count>1);
+    const output = [prefix + assessed + ' com coluna de status · ' + done + ' concluídos · ' + blank + ' sem status'];
+    output.push([...counts].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([name,n])=>name+': '+n).join(' · '));
+    output.push('Atrasados: ' + late.length, ...late.sort((a,b)=>a.days-b.days).slice(0,10).map(r=>r.path+' ('+Math.abs(r.days)+' dias)'));
+    output.push('Nomes repetidos no mesmo nível e setor: ' + duplicates.length, ...duplicates.slice(0,10).map(r=>r.path+' × '+r.count));
+    output.push('Por setor:', ...[...sectors.values()].sort((a,b)=>b.late-a.late || b.total-a.total).slice(0,10)
+      .map(s=>s.name + ': ' + s.total + ' registro(s), ' + s.late + ' em atraso'));
+    if (late.length>10 || duplicates.length>10 || counts.size>10 || sectors.size>10) output.push('Exibindo até 10 por lista.');
+    return { info:output.filter(Boolean).join('\n') };
+  }
+
+  async function planDashboard(context, plan, question, allowed) {
+    const board = context.board;
+    const labels = dashboardConditions();
+    const conditions = [...new Set(plan.conditions || [])];
+    const q = normalizeSearchText(question);
+    if (!conditions.length || !conditions.every(key => Object.hasOwn(labels,key)) || !['sector','status','none'].includes(plan.groupBy)) return null;
+    if (/\b(hoje|ontem|mes|semana|ano|ultimos|ultimas|entre|apenas do setor|somente do setor|por responsavel|por cidade|por tecnico|por data|por mes)\b/.test(q))
+      return {info:'Não consigo representar esse recorte com segurança. Posso separar por setor ou status, sem intervalo de datas.'};
+    if (!await ensureBoardViewData(board,{full:true,renderAfter:false}) || !allowed()) return {info:'Não consegui conferir os dados do quadro. Atualize e tente novamente.'};
+    const selected = /selecionad|selecao/.test(q);
+    const sub = /sub[ -]?(itens|elementos|item)/.test(q);
+    const main = !sub && !selected && /obra|principais|principal/.test(q);
+    const rows = flatBoardItems(board).filter(r=>!r.item.archived);
+    const itemIds = selected ? rows.filter(r=>runtime.selectedItems.has(r.item.id)).map(r=>r.item.id) : [];
+    if (selected && (!itemIds.length || itemIds.length>200)) return {info:'Selecione de 1 a 200 registros para montar o painel.'};
+    const needsDate = conditions.some(c=>['late','warning'].includes(c));
+    const needsStatus = plan.groupBy === 'status' || conditions.some(c=>['completed','pending'].includes(c));
+    if (needsDate && !board.columns.some(c=>c.type==='date')) return {info:'Este quadro não tem uma coluna de data para calcular atrasos. Configure o prazo antes de criar o painel.'};
+    if (needsStatus && !board.columns.some(c=>c.type==='status')) return {info:'Este quadro não tem uma coluna de status.'};
+    const dimension = { sector:'por setor', status:'por status', none:'' }[plan.groupBy];
+    const level = main ? 'Obras' : sub ? 'Subelementos' : 'Registros';
+    const title = (level + ' · ' + conditions.map(key=>labels[key]).join(' e ') + ' ' + dimension).trim().slice(0,70);
+    const description = (selected ? 'Seleção de ' + itemIds.length : main ? 'Somente registros principais' : sub ? 'Somente subelementos' : 'Registros e subelementos') +
+      (needsDate ? ' · Prazo do quadro, sem concluídos' : '') + ' · Atualização dinâmica';
+    const widgets = [], summary = [];
+    for (const condition of conditions) {
+      const base = {condition, mainOnly:main, onlySubitems:sub, scope:selected?'items':'all', itemIds, includeSubitems:false};
+      const matching = dashboardRowsForWidget(board,rows,base);
+      summary.push(labels[condition]+': '+matching.length);
+      widgets.push({...base,id:id('widget'),type:'total',title:labels[condition]});
+      if (dimension) widgets.push({...base,id:id('widget'),type:'total',breakdown:plan.groupBy,title:labels[condition]+' '+dimension});
+      widgets.push({...base,id:id('widget'),type:'item_list',title:level+' · '+labels[condition]});
+    }
+    const duplicate = () => dashboardSections(board).some(s=>s.title===title && s.description===description && JSON.stringify(s.widgets?.[0]?.itemIds)===JSON.stringify(itemIds));
+    if (duplicate()) return {info:'O painel já contém “'+title+'”. Abra a aba Painel para consultar os dados atualizados.'};
+    const revision = runtime.dataRevision;
+    const sectionId = id('dashboard-section');
+    return {
+      title: 'Adicionar “'+title+'” ao painel de '+board.name+'?\n'+description+'\n'+summary.join('\n')+'\n'+widgets.length+' cartões compartilhados com o quadro. Nenhum registro será alterado.',
+      async run() {
+        if (!await confirmServerConnection() || !allowed() || duplicate() || revision !== runtime.dataRevision ||
+            (selected && (runtime.selectedItems.size!==itemIds.length || itemIds.some(key=>!runtime.selectedItems.has(key))))) return 'O quadro ou a seleção mudou. Peça outra prévia.';
+        ensureDashboardSections(board).unshift({id:sectionId,title,description,widgets});
+        if (!board.views.includes('dashboard')) board.views.push('dashboard');
+        board.activeView = 'dashboard';
+        saveData('Painel criado pelo assistente',{scope:'board',remote:false});
+        render();
+        if (runtime.remoteMode && !await syncRemoteData()) return 'Painel criado localmente. Sincronização ainda não confirmada.';
+        return { sectionId, message:'Seção criada na aba Painel: '+title+'.' };
+      },
+    };
+  }
+
+  function refineDashboard(board, proposal, allowed) {
+    const section = dashboardSections(board).find(s=>s.id===proposal.sectionId);
+    if (!section) return {info:'A seção anterior não está mais disponível neste quadro.'};
+    if (!['sector','status','none'].includes(proposal.groupBy)) return null;
+    if (proposal.groupBy==='status' && !board.columns.some(c=>c.type==='status')) return {info:'Este quadro não tem coluna de status.'};
+    const dimension = {sector:'por setor',status:'por status',none:'sem gráfico'}[proposal.groupBy];
+    const before = JSON.stringify(section);
+    const graphs = section.widgets.filter(w=>w.type==='total' && w.breakdown);
+    const base = graphs.length ? graphs : section.widgets.filter(w=>w.type==='total');
+    if (!base.length) return {info:'Não encontrei indicadores nessa seção.'};
+    if (graphs.length && graphs.every(w=>w.breakdown===proposal.groupBy)) return {info:'O painel já está agrupado '+dimension+'.'};
+    if (!graphs.length && proposal.groupBy==='none') return {info:'Não há gráfico para remover.'};
+    const widgets = section.widgets.flatMap(w=>{
+      if (!base.includes(w)) return [w];
+      if (proposal.groupBy==='none') return [];
+      const graph = {...w,id:w.breakdown?w.id:id('widget'),breakdown:proposal.groupBy,
+        title:w.title.replace(/ por (setor|status)$/i,'')+' '+dimension};
+      return w.breakdown?[graph]:[w,graph];
+    });
+    return {
+      title:'Atualizar “'+section.title+'” em '+board.name+'? '+(proposal.groupBy==='none'?'Remover':graphs.length?'Reagrupar':'Adicionar')+
+        ' '+base.length+' gráfico(s)'+(proposal.groupBy==='none'?'':' '+dimension)+'. Os demais cartões serão mantidos.',
+      async run(){
+        if (!await confirmServerConnection() || !allowed() || !dashboardSections(board).includes(section) || JSON.stringify(section)!==before)
+          return 'A seção mudou. Solicite outra prévia.';
+        section.widgets=widgets;
+        section.title=section.title.replace(/ por (setor|status)$/i,'')+(proposal.groupBy==='none'?'':' '+dimension);
+        board.activeView='dashboard';
+        saveData('Painel atualizado pela Íris',{scope:'board',remote:false});
+        render();
+        if (runtime.remoteMode && !await syncRemoteData()) return 'Alteração local. Sincronização ainda não confirmada.';
+        return {sectionId:section.id,message:'Painel atualizado: '+section.title+'.'};
+      },
+    };
+  }
+
+  function prepareAssistantAction(proposal, boardId, question) {
+    const {action,name} = proposal;
+    const context = findBoard();
+    const creating = action === 'group';
+    const importing = action === 'import';
+    const permission = creating || ['hierarchy','build-dashboard','refine-dashboard'].includes(action) ? 'configure' : importing ? 'create' : 'view';
+    const allowed = () => runtime.page === 'board' && context?.board.id === boardId && boardId &&
+      findBoard()?.board === context.board && hasPermission(permission, context) &&
+      !runtime.importReviewOpen && !document.getElementById('atlas-v2-overlay-root')?.childElementCount;
+    if (!allowed()) return null;
+    if (action === 'build-dashboard') return planDashboard(context,proposal,question,allowed);
+    if (action === 'refine-dashboard') return refineDashboard(context.board,proposal,allowed);
+    if (action === 'operation') return prepareBoardOperation(context,question,allowed);
+    if (action === 'hierarchy') return prepareHierarchy(context, question, allowed);
+    if (creating && (!name || typeof name !== 'string' || name.length > 80 || !question.includes(name))) return null;
+    if (!creating && !importing && (!['table','kanban','dashboard','gantt','calendar'].includes(action) || !context.board.views.includes(action))) return null;
+    const title = creating ? `Criar o setor “${name}”` : importing ? 'Abrir o importador' : `Abrir ${VIEW_TYPES[action].label}`;
+    return {
+      title: title + ' no quadro “' + context.board.name + '”?', close: !creating,
+      async run() {
+        if (!allowed() || !await confirmServerConnection() || !allowed()) throw new Error();
+        if (creating) {
+          if (context.board.groups.some(entry => normalizeSearchText(entry.name) === normalizeSearchText(name))) return 'Já existe um setor com esse nome.';
+          context.board.groups.push(group(id('group'), name, '#0f6cbd', []));
+          saveData('Grupo criado pelo assistente', { scope: 'board' });
+          render();
+          return 'Setor criado no quadro e enviado para sincronização.';
+        }
+        if (importing) openImportModal();
+        else {
+          const tab = document.querySelector(`#atlas-v2-view-tabs [data-action="change-view"][data-view="${action}"]`);
+          if (!tab) throw new Error();
+          tab.click();
+        }
+        return 'Aberto no quadro.';
+      },
+    };
+  }
+
   function renderIdentity() {
     const user = currentUser();
     if (!user) return;
     if (runtime.remoteMode && runtime.authSession?.access_token && user.status === 'active') {
       window.AtlasSocial?.start({ getUser: currentUser, getToken: () => runtime.authSession?.access_token, notify: toast });
-      window.AtlasHelp?.start({ getToken: () => runtime.authSession?.access_token });
+      window.AtlasHelp?.start({ getToken: () => runtime.authSession?.access_token, boardId: () => runtime.page === 'board' ? runtime.data.activeBoardId : null, prepare: prepareAssistantAction });
     }
     const avatar = document.getElementById('atlas-v2-user-avatar');
     const name = document.getElementById('atlas-v2-user-name');
@@ -4735,7 +5154,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   }
 
   function authVersion() {
-    return window.ATNX_CONFIG?.V2_VERSION || 'V2.5.7 Oficial';
+    return window.ATNX_CONFIG?.V2_VERSION || 'V2.6.0 Oficial';
   }
 
   function authFeatureList() {
@@ -6784,7 +7203,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     openModal({
       title: 'Excluir usuário',
       subtitle: user.name,
-      body: `<div class="atlas-v2-confirm-card"><i data-lucide="triangle-alert"></i><div><strong>A conta será removida permanentemente.</strong><p>Os registros operacionais e o histórico atribuídos a ${escapeHtml(user.name)} serão preservados.</p></div></div>`,
+      body: `<div class="atlas-v2-confirm-card"><i data-lucide="triangle-alert"></i><div><strong>A conta será removida permanentemente.</strong><p>Os registros operacionais permanecem no Atlas. Formulários criados ou publicados por ${escapeHtml(user.name)} passarão para a conta Root.</p></div></div>`,
       actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="close-overlay">Cancelar</button><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="admin-confirm-delete-user" data-user-id="${attr(user.id)}"><i data-lucide="trash-2"></i>Excluir usuário</button>`,
     });
   }
@@ -7537,6 +7956,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   }
 
   function render() {
+    window.AtlasHelp?.checkScope?.();
     if (runtime.page === 'home') {
       document.body.classList.remove('atlas-v2-admin-page', 'atlas-v2-mobile-card-view');
       renderIdentity();
@@ -7591,6 +8011,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   }
 
   function renderBoardRoute(context, options = {}) {
+    window.AtlasHelp?.checkScope?.();
     if (!context) return;
     document.body.classList.remove('atlas-v2-admin-page', 'atlas-v2-home-page');
     if (options.workspaceChanged) {
@@ -8750,8 +9171,8 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       ${columns.map((columnEntry) => renderColumnHead(boardEntry, columnEntry, escopo, true)).join('')}
       <th class="atlas-v2-end-spacer" aria-hidden="true"></th>
     </tr></thead>`;
-    return `<section class="atlas-v2-group" style="--group-color:${attr(groupEntry.color || '#0f6cbd')}" data-group-id="${attr(groupEntry.id)}" draggable="true">
-      <header class="atlas-v2-group-head">
+    return `<section class="atlas-v2-group" style="--group-color:${attr(groupEntry.color || '#0f6cbd')}" data-group-id="${attr(groupEntry.id)}">
+      <header class="atlas-v2-group-head" draggable="true">
         <span class="atlas-v2-group-index">${String(groupIndex + 1).padStart(2, '0')}</span>
         <button type="button" data-action="toggle-group" data-group-id="${attr(groupEntry.id)}" title="${groupCollapsed ? 'Expandir grupo' : 'Recolher grupo'}"><i data-lucide="${groupCollapsed ? 'chevron-right' : 'chevron-down'}"></i></button>
         <div class="atlas-v2-group-title"><span>${escapeHtml(groupEntry.name)}</span></div>
@@ -8787,11 +9208,11 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   function renderItemRow(boardEntry, itemEntry, parentItem = null, expanded = true, depth = 0) {
     const isSubitem = Boolean(parentItem);
     const sla = boardSlaState(boardEntry, itemEntry);
-    return `<tr class="atlas-v2-item-row ${isSubitem ? 'is-subitem' : ''} ${runtime.selectedItems.has(itemEntry.id) ? 'is-selected' : ''}" data-item-id="${attr(itemEntry.id)}" style="--item-depth:${Math.max(0, depth)}" draggable="true">
+    return `<tr class="atlas-v2-item-row ${isSubitem ? 'is-subitem' : ''} ${runtime.selectedItems.has(itemEntry.id) ? 'is-selected' : ''}" data-item-id="${attr(itemEntry.id)}" style="--item-depth:${Math.max(0, depth)}">
       <td class="atlas-v2-select-cell"><input class="atlas-v2-checkbox" type="checkbox" data-action="select-item" data-item-id="${attr(itemEntry.id)}" ${runtime.selectedItems.has(itemEntry.id) ? 'checked' : ''} aria-label="Selecionar item"></td>
       <td class="atlas-v2-item-cell"><div class="atlas-v2-item-name-wrap ${isSubitem ? 'is-subitem' : ''}">
         ${isSubitem ? '<span class="atlas-v2-subitem-branch" aria-hidden="true"></span>' : `<button class="atlas-v2-subitem-toggle" type="button" data-action="toggle-subitems" data-item-id="${attr(itemEntry.id)}" title="${expanded ? 'Recolher subitens' : 'Expandir subitens'}"><i data-lucide="${expanded ? 'chevron-down' : 'chevron-right'}"></i><span>${visibleSubitems(boardEntry, itemEntry).length}</span></button>`}
-        <span class="atlas-v2-drag-handle"><i data-lucide="grip-vertical"></i></span><input class="atlas-v2-cell-input" data-item-name="${attr(itemEntry.id)}" value="${attr(itemEntry.name)}" aria-label="Nome do ${isSubitem ? 'subitem' : 'item'}"><span class="atlas-v2-row-actions atlas-v2-row-actions-inline">${isSubitem ? '' : `<button type="button" data-action="add-subitem" data-item-id="${attr(itemEntry.id)}" title="Adicionar subitem"><i data-lucide="list-tree"></i></button>`}<button type="button" data-action="item-chat" data-item-id="${attr(itemEntry.id)}" title="Conversa" aria-label="Conversa"><i data-lucide="message-square"></i>${itemChatCount(itemEntry.id) ? `<b>${itemChatCount(itemEntry.id)}</b>` : ''}</button><button type="button" data-action="item-history" data-item-id="${attr(itemEntry.id)}" title="Histórico"><i data-lucide="history"></i></button><button type="button" data-action="item-move-board" data-item-id="${attr(itemEntry.id)}" title="Mover para outro módulo" aria-label="Mover para outro módulo"><i data-lucide="arrow-right-left"></i></button><button type="button" data-action="duplicate-item" data-item-id="${attr(itemEntry.id)}" title="Duplicar"><i data-lucide="copy"></i></button><button class="is-danger" type="button" data-action="delete-item" data-item-id="${attr(itemEntry.id)}" title="Excluir"><i data-lucide="trash-2"></i></button></span>${sla ? `<span class="atlas-v2-sla-chip is-${sla.level}" title="SLA por ${attr(sla.dateColumn.name)}">${escapeHtml(sla.label)}</span>` : ''}</div></td>
+        <span class="atlas-v2-drag-handle" draggable="true" title="Arrastar para reorganizar"><i data-lucide="grip-vertical"></i></span><input class="atlas-v2-cell-input" data-item-name="${attr(itemEntry.id)}" value="${attr(itemEntry.name)}" aria-label="Nome do ${isSubitem ? 'subitem' : 'item'}"><span class="atlas-v2-row-actions atlas-v2-row-actions-inline">${isSubitem ? '' : `<button type="button" data-action="add-subitem" data-item-id="${attr(itemEntry.id)}" title="Adicionar subitem"><i data-lucide="list-tree"></i></button>`}<button type="button" data-action="item-chat" data-item-id="${attr(itemEntry.id)}" title="Conversa" aria-label="Conversa"><i data-lucide="message-square"></i>${itemChatCount(itemEntry.id) ? `<b>${itemChatCount(itemEntry.id)}</b>` : ''}</button><button type="button" data-action="item-history" data-item-id="${attr(itemEntry.id)}" title="Histórico"><i data-lucide="history"></i></button><button type="button" data-action="item-move-board" data-item-id="${attr(itemEntry.id)}" title="Mover para outro módulo" aria-label="Mover para outro módulo"><i data-lucide="arrow-right-left"></i></button><button type="button" data-action="duplicate-item" data-item-id="${attr(itemEntry.id)}" title="Duplicar"><i data-lucide="copy"></i></button><button class="is-danger" type="button" data-action="delete-item" data-item-id="${attr(itemEntry.id)}" title="Excluir"><i data-lucide="trash-2"></i></button></span>${sla ? `<span class="atlas-v2-sla-chip is-${sla.level}" title="SLA por ${attr(sla.dateColumn.name)}">${escapeHtml(sla.label)}</span>` : ''}</div></td>
       ${columnsForGroup(boardEntry, parentItem?.groupId || itemEntry.groupId).map((columnEntry) => `<td style="width:${Number(columnEntry.width || 160)}px;min-width:${Number(columnEntry.width || 160)}px">${renderCell(columnEntry, itemEntry)}</td>`).join('')}
       <td class="atlas-v2-end-spacer" aria-hidden="true"></td>
     </tr>`;
@@ -9365,9 +9786,13 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     if (columnEntry.type === 'status' || columnEntry.type === 'select') {
       const details = optionDetails(columnEntry, value);
       const style = details.background ? `--status-bg:${attr(details.background)};--status-color:${attr(details.color || '#171c26')}` : '';
-      return `<select class="atlas-v2-cell-select ${columnEntry.type === 'status' ? 'atlas-v2-status' : ''}" ${common} style="${style}"><option value=""></option>${(columnEntry.options || []).map((entry) => {
+      // Valores antigos podem existir na célula sem constar no catálogo do quadro.
+      const options = columnEntry.options || [];
+      const current = String(value);
+      const missing = current && !options.some(entry => (typeof entry === 'string' ? entry : entry.label) === current);
+      return `<select class="atlas-v2-cell-select ${columnEntry.type === 'status' ? 'atlas-v2-status' : ''}" ${common} style="${style}"><option value=""></option>${(missing ? [current, ...options] : options).map((entry) => {
         const label = typeof entry === 'string' ? entry : entry.label;
-        return `<option value="${attr(label)}" ${label === value ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+        return `<option value="${attr(label)}" ${label === current ? 'selected' : ''}>${escapeHtml(label)}</option>`;
       }).join('')}</select>`;
     }
     if (columnEntry.type === 'checkbox') {
@@ -9425,6 +9850,9 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }
     if (columnEntry.type === 'link') {
       return `<input class="atlas-v2-cell-input" type="url" ${common} value="${attr(value)}" placeholder="https://">`;
+    }
+    if (columnEntry.type === 'text' && /[\r\n]/.test(value)) {
+      return `<textarea class="atlas-v2-cell-input" rows="2" ${common} aria-label="${attr(columnEntry.name)}" title="${attr(value)}">${escapeHtml(value)}</textarea>`;
     }
     return `<input class="atlas-v2-cell-input" type="text" ${common} value="${attr(value)}">`;
   }
@@ -9919,26 +10347,8 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   async function prepareImageForAtlas(file) {
     validateAttachmentFile(file);
     if (!String(file.type || '').startsWith('image/')) throw new Error(`${file.name} não é uma imagem válida.`);
-    const original = await readFileDataUrl(file);
-    if (['image/gif', 'image/webp'].includes(String(file.type || '').toLowerCase())) {
-      return { name: file.name, mimeType: file.type, size: file.size, dataUrl: original, base64: original.split(',')[1] || '' };
-    }
-    return new Promise((resolve) => {
-      const image = new Image();
-      image.onload = () => {
-        const maxSide = 1400;
-        const ratio = Math.min(1, maxSide / Math.max(image.naturalWidth || 1, image.naturalHeight || 1));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
-        canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
-        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-        const mimeType = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
-        const dataUrl = canvas.toDataURL(mimeType, 0.78);
-        resolve({ name: file.name, mimeType, size: file.size, dataUrl, base64: dataUrl.split(',')[1] || '' });
-      };
-      image.onerror = () => resolve({ name: file.name, mimeType: file.type || 'image/jpeg', size: file.size, dataUrl: original, base64: original.split(',')[1] || '' });
-      image.src = original;
-    });
+    const dataUrl = await readFileDataUrl(file);
+    return { name: file.name, mimeType: file.type, size: file.size, dataUrl, base64: dataUrl.split(',')[1] || '' };
   }
 
   async function prepareFileForAtlas(file, columnType = 'file') {
@@ -10521,7 +10931,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     return remoteAttachmentEntry(data);
   }
 
-  async function addAttachmentsToCell(target, context, found, columnEntry) {
+  async function addAttachmentsToCell(target, context, found, columnEntry, batch = false) {
     const files = [...(target.files || [])];
     if (!files.length) return;
     const current = normalizeImageEntries(found.item.values[columnEntry.id]);
@@ -10530,6 +10940,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     // senao o historico consumiria o limite e travaria o envio.
     const currentCount = columnIsVersioned(columnEntry) ? attachmentDocuments(current).length : current.length;
     if (currentCount + files.length > 12) {
+      if (batch) throw new Error('O campo excede 12 arquivos.');
       toast(columnIsVersioned(columnEntry) ? 'Cada campo aceita até 12 documentos (as versões de cada um não contam).' : 'Cada campo aceita até 12 arquivos.', true);
       target.value = '';
       return;
@@ -10538,11 +10949,12 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     const connected = Boolean(connection?.appScriptUrl && connection.folderId && connection.status !== 'disabled');
     const imageColumn = columnEntry.type === 'image';
     if (!connected && (runtime.remoteMode || !imageColumn)) {
+      if (batch) throw new Error('Armazenamento central indisponível.');
       toast('O armazenamento central está indisponível. Contate o administrador.', true);
       target.value = '';
       return;
     }
-    toast(connected ? 'Confirmando o elemento no banco...' : 'Preparando imagens no modo local...');
+    if (!batch) toast(connected ? 'Confirmando o elemento no banco...' : 'Preparando imagens no modo local...');
     setOperationProgress(imageColumn ? 'Enviando imagens' : 'Enviando arquivos', 2, `${files.length} arquivo(s)`);
     const added = [];
     // Cada envio leva segundos: nesse meio tempo uma recarga do servidor pode
@@ -10568,7 +10980,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       if (connected) {
         await ensureRemoteItemBeforeAttachment(context, found);
         setOperationProgress(imageColumn ? 'Enviando imagens' : 'Enviando arquivos', 7, 'Registro confirmado no servidor');
-        toast('Enviando arquivos para o servidor e registrando no banco...');
+        if (!batch) toast('Enviando arquivos para o servidor e registrando no banco...');
       }
       for (let fileIndex = 0; fileIndex < files.length; fileIndex += 1) {
         const file = files[fileIndex];
@@ -10621,6 +11033,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
         toast(error.message || 'Não foi possível enviar os arquivos.', true);
       }
       setOperationProgress('Falha no envio', 100, error.message || String(error));
+      if (batch) throw error;
     } finally {
       target.disabled = false;
       target.value = '';
@@ -11695,13 +12108,72 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     ];
   }
 
+  function dashboardSections(boardEntry) {
+    if (Array.isArray(boardEntry.settings?.dashboardSections)) return boardEntry.settings.dashboardSections;
+    return [{ id: 'default-overview', title: 'Visão geral', description: '', widgets: dashboardWidgets(boardEntry) }];
+  }
+
+  function ensureDashboardSections(boardEntry) {
+    boardEntry.settings = boardEntry.settings || {};
+    if (!Array.isArray(boardEntry.settings.dashboardSections)) {
+      boardEntry.settings.dashboardSections = deepClone(dashboardSections(boardEntry));
+      delete boardEntry.settings.dashboardWidgets;
+    }
+    return boardEntry.settings.dashboardSections;
+  }
+
+  function dashboardConditions() {
+    return {all:'Total',late:'Em atraso',completed:'Concluídos',pending:'Em aberto',warning:'Perto do prazo'};
+  }
+
+  function dashboardRowScope(board, row) {
+    const context = findBoard(board.id);
+    const columns = board.columns.filter(c => ['status','date'].includes(c.type) && columnAppliesToGroup(c,row.group.id)
+      && hasPermission('view',{...context,groupId:row.group.id,columnId:c.id}));
+    return {columns,settings:board.settings};
+  }
+
+  function dashboardRowsForWidget(boardEntry, rows, widget) {
+    let eligible = widget.onlySubitems ? rows.filter(entry=>entry.parent) : widget.mainOnly ? rows.filter(entry=>!entry.parent) : rows;
+    if (widget.condition && widget.condition !== 'all') eligible = eligible.filter(row=>{
+      const scoped = dashboardRowScope(boardEntry,row);
+      if (['late','warning'].includes(widget.condition)) return boardSlaState(scoped,row.item)?.level === widget.condition;
+      return scoped.columns.some(c=>c.type==='status') && itemIsCompleted(scoped,row.item) === (widget.condition === 'completed');
+    });
+    const scope = widget.scope || 'all';
+    if (scope === 'group') return eligible.filter((entry) => entry.group.id === widget.groupId);
+    if (scope !== 'items') return eligible;
+    const selected = new Set(Array.isArray(widget.itemIds) ? widget.itemIds : []);
+    if (!selected.size) return [];
+    const byId = new Map(rows.map((entry) => [entry.item.id, entry]));
+    return eligible.filter((entry) => {
+      if (selected.has(entry.item.id)) return true;
+      if (!widget.onlySubitems && widget.includeSubitems === false) return false;
+      let parent = entry.parent;
+      const seen = new Set();
+      while (parent && !seen.has(parent.id)) {
+        if (selected.has(parent.id)) return true;
+        seen.add(parent.id);
+        parent = byId.get(parent.id)?.parent || null;
+      }
+      return false;
+    });
+  }
+
+  function dashboardScopeLabel(boardEntry, widget) {
+    if (widget.scope === 'group') return boardEntry.groups.find((entry) => entry.id === widget.groupId)?.name || 'Setor removido';
+    if (widget.scope === 'items') return `${(widget.itemIds || []).length} elemento(s) selecionado(s)`;
+    return 'Quadro inteiro';
+  }
+
   function dashboardMetricValue(boardEntry, rows, widget) {
     if (widget.type === 'total') return rows.length;
     if (widget.type === 'completed') return rows.filter((entry) => itemIsCompleted(boardEntry, entry.item)).length;
     if (widget.type === 'overdue') return rows.filter((entry) => boardSlaState(boardEntry, entry.item)?.level === 'late').length;
     const columnEntry = boardEntry.columns.find((entry) => entry.id === widget.columnId);
-    const values = rows.map((entry) => {
+    const values = rows.filter((entry) => columnEntry && columnAppliesToGroup(columnEntry, entry.group.id)).map((entry) => {
       const raw = columnEntry?.type === 'formula' ? formulaColumnValue(boardEntry, entry.item, columnEntry) : entry.item.values?.[widget.columnId];
+      if (raw == null || String(raw).trim() === '') return NaN;
       return Number(String(raw ?? '').replace(/[^\d,.-]/g, '').replace(',', '.'));
     }).filter(Number.isFinite);
     const total = values.reduce((sum, value) => sum + value, 0);
@@ -11711,65 +12183,271 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   }
 
   function renderDashboardWidget(boardEntry, rows, widget) {
+    const selectedRows = dashboardRowsForWidget(boardEntry, rows, widget);
+    const scopeLabel = dashboardScopeLabel(boardEntry, widget) + (widget.onlySubitems ? ' · Somente subelementos' : widget.mainOnly ? ' · Principais' : '');
+    const edit = hasPermission('configure', findBoard(boardEntry.id))
+      ? `<button type="button" data-action="dashboard-edit-widget" data-widget-id="${attr(widget.id)}" title="Editar cartão" aria-label="Editar cartão"><i data-lucide="pencil"></i></button>` : '';
+    if (widget.type === 'note') {
+      return `<article class="atlas-v2-dashboard-widget is-note"><header><span><i data-lucide="sticky-note"></i></span><div><small>OBSERVAÇÃO</small><strong>${escapeHtml(widget.title || 'Observação')}</strong></div>${edit}</header><p class="atlas-v2-dashboard-note">${escapeHtml(widget.text || '').replace(/\n/g, '<br>') || 'Sem texto.'}</p></article>`;
+    }
+    if (widget.type === 'item_list') {
+      return `<article class="atlas-v2-dashboard-widget is-wide"><header><span><i data-lucide="list"></i></span><div><small>${escapeHtml(scopeLabel)}</small><strong>${escapeHtml(widget.title || 'Elementos')}</strong></div>${edit}</header><div class="atlas-v2-dashboard-records">${selectedRows.slice(0, 8).map((entry) => `<button type="button" data-action="dashboard-open-item" data-item-id="${attr(entry.item.id)}"><span><strong>${escapeHtml(entry.item.name)}</strong><small>${escapeHtml(entry.group.name)}${entry.parent ? ` · ${escapeHtml(entry.parent.name)}` : ''}</small></span><i data-lucide="arrow-up-right"></i></button>`).join('') || '<p>Nenhum registro corresponde a esta seleção.</p>'}</div>${selectedRows.length > 8 ? `<small>Mais ${selectedRows.length - 8} registro(s) no quadro</small>` : ''}</article>`;
+    }
+    if (widget.type === 'total' && widget.breakdown) {
+      const buckets = new Map();
+      if (widget.breakdown === 'sector') {
+        for (const r of rows) if (widget.scope === 'group' ? widget.groupId === r.group.id : widget.scope !== 'items' || widget.itemIds.includes(r.item.id)) buckets.set(r.group.id,{name:r.group.name,n:0});
+      }
+      for (const r of selectedRows) {
+        const status = widget.breakdown === 'status' && dashboardRowScope(boardEntry,r).columns.find(c=>c.type==='status');
+        const value = status && r.item.values?.[status.id] || 'Sem status';
+        const key = widget.breakdown === 'sector' ? r.group.id : value;
+        if (!buckets.has(key)) buckets.set(key,{name:widget.breakdown === 'sector'?r.group.name:value,n:0});
+        buckets.get(key).n++;
+      }
+      const sorted = [...buckets.values()].sort((a,b)=>b.n-a.n || a.name.localeCompare(b.name,'pt-BR'));
+      const max = sorted[0]?.n || 1;
+      return `<article class="atlas-v2-dashboard-widget is-wide"><header><span><i data-lucide="chart-no-axes-column-increasing"></i></span><div><small>${escapeHtml(scopeLabel)}</small><strong>${escapeHtml(widget.title)}</strong></div>${edit}</header><div class="atlas-v2-dashboard-bars">${sorted.map(({name,n})=>`<div><span>${escapeHtml(name)}</span><b>${n}</b><i style="--bar:var(--v2-atlas);--size:${Math.round(n/max*100)}%"></i></div>`).join('') || '<p>Sem registros.</p>'}</div></article>`;
+    }
     if (widget.type === 'status_distribution') {
       const columnEntry = boardEntry.columns.find((entry) => entry.id === widget.columnId);
       const counts = new Map();
-      rows.forEach((entry) => {
+      selectedRows.filter((entry) => columnEntry && columnAppliesToGroup(columnEntry, entry.group.id)).forEach((entry) => {
         const value = String(entry.item.values?.[widget.columnId] || 'Sem valor');
         counts.set(value, (counts.get(value) || 0) + 1);
       });
       const maximum = Math.max(1, ...counts.values());
-      return `<article class="atlas-v2-dashboard-widget is-wide"><header><span><i data-lucide="chart-no-axes-column-increasing"></i></span><div><small>DISTRIBUIÇÃO</small><strong>${escapeHtml(widget.title || columnEntry?.name || 'Status')}</strong></div></header><div class="atlas-v2-dashboard-bars">${[...counts.entries()].map(([label, count]) => {
+      return `<article class="atlas-v2-dashboard-widget is-wide"><header><span><i data-lucide="chart-no-axes-column-increasing"></i></span><div><small>${escapeHtml(scopeLabel)}</small><strong>${escapeHtml(widget.title || columnEntry?.name || 'Status')}</strong></div>${edit}</header><div class="atlas-v2-dashboard-bars">${[...counts.entries()].map(([label, count]) => {
         const details = optionDetails(columnEntry || {}, label);
         return `<div><span>${escapeHtml(label)}</span><b>${count}</b><i style="--bar:${attr(details.background || '#20d6f2')};--size:${Math.round((count / maximum) * 100)}%"></i></div>`;
       }).join('') || '<p>Nenhum dado disponível.</p>'}</div></article>`;
     }
     const icons = { total: 'rows-3', completed: 'circle-check-big', overdue: 'alarm-clock', sum: 'sigma', average: 'chart-no-axes-combined' };
-    return `<article class="atlas-v2-dashboard-widget"><header><span><i data-lucide="${icons[widget.type] || 'gauge'}"></i></span><div><small>INDICADOR</small><strong>${escapeHtml(widget.title || 'Indicador')}</strong></div></header><b class="atlas-v2-dashboard-number">${escapeHtml(dashboardMetricValue(boardEntry, rows, widget))}</b><small>${rows.length} registro(s) considerados</small></article>`;
+    return `<article class="atlas-v2-dashboard-widget"><header><span><i data-lucide="${icons[widget.type] || 'gauge'}"></i></span><div><small>${escapeHtml(scopeLabel)}</small><strong>${escapeHtml(widget.title || 'Indicador')}</strong></div>${edit}</header><b class="atlas-v2-dashboard-number">${escapeHtml(dashboardMetricValue(boardEntry, selectedRows, widget))}</b><small>${selectedRows.length} registro(s) considerados</small></article>`;
   }
 
   function renderDashboard(boardEntry) {
     const rows = flatBoardItems(boardEntry).filter((entry) => !entry.item.archived);
-    const widgets = dashboardWidgets(boardEntry);
-    return `<section class="atlas-v2-dashboard"><header class="atlas-v2-view-heading"><div><span>PAINEL OPERACIONAL</span><h2>${escapeHtml(boardEntry.name)}</h2><p>Indicadores atualizados com os dados do quadro.</p></div>${hasPermission('configure', findBoard()) ? '<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="dashboard-config"><i data-lucide="sliders-horizontal"></i>Configurar</button>' : ''}</header><div class="atlas-v2-dashboard-grid">${widgets.map((widget) => renderDashboardWidget(boardEntry, rows, widget)).join('')}</div></section>`;
+    const sections = dashboardSections(boardEntry);
+    const editable = hasPermission('configure', findBoard(boardEntry.id));
+    return `<div class="atlas-v2-dashboard"><header class="atlas-v2-view-heading"><div><span>PAINEL OPERACIONAL</span><h2>${escapeHtml(boardEntry.name)}</h2></div>${editable ? '<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="dashboard-config"><i data-lucide="sliders-horizontal"></i>Configurar</button>' : ''}</header>${sections.map((section) => `<section class="atlas-v2-dashboard-section"><header><div><h3>${escapeHtml(section.title || 'Setor do painel')}</h3>${section.description ? `<p>${escapeHtml(section.description)}</p>` : ''}</div>${editable ? `<button type="button" data-action="dashboard-add-widget" data-section-id="${attr(section.id)}" title="Adicionar cartão" aria-label="Adicionar cartão"><i data-lucide="plus"></i></button>` : ''}</header><div class="atlas-v2-dashboard-grid">${(section.widgets || []).map((widget) => renderDashboardWidget(boardEntry, rows, widget)).join('') || '<p class="atlas-v2-dashboard-empty">Nenhum cartão neste setor.</p>'}</div></section>`).join('') || '<div class="atlas-v2-dashboard-empty">Nenhum setor no painel.</div>'}</div>`;
   }
 
   function openDashboardBuilder() {
     const context = findBoard();
-    if (!context) return;
-    const widgets = Array.isArray(context.board.settings?.dashboardWidgets) ? context.board.settings.dashboardWidgets : [];
-    const numericColumns = context.board.columns.filter((entry) => ['number', 'percentage', 'currency', 'formula'].includes(entry.type));
-    const statusColumns = context.board.columns.filter((entry) => ['status', 'select'].includes(entry.type));
-    openModal({
+    if (!context || !requirePermission('configure', context, 'configurar o painel')) return;
+    const labels = { total: 'Total', completed: 'Concluídos', overdue: 'Fora do prazo', sum: 'Soma', average: 'Média', status_distribution: 'Distribuição', item_list: 'Lista de elementos', note: 'Observação' };
+    const sections = dashboardSections(context.board);
+    openDrawer({
       title: 'Configurar painel',
-      subtitle: 'Escolha os indicadores mais úteis para este quadro.',
-      body: `<form id="atlas-v2-dashboard-widget-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Título</span><input name="title" maxlength="70" required placeholder="Ex.: Total projetado"></label><label class="atlas-v2-field"><span>Indicador</span><select name="type"><option value="total">Total de registros</option><option value="completed">Registros concluídos</option><option value="overdue">Registros fora do prazo</option><option value="sum">Soma de uma coluna</option><option value="average">Média de uma coluna</option><option value="status_distribution">Distribuição por status/lista</option></select></label><label class="atlas-v2-field"><span>Coluna</span><select name="columnId"><option value="">Automático</option><optgroup label="Numéricas">${numericColumns.map((entry) => `<option value="${attr(entry.id)}">${escapeHtml(entry.name)}</option>`).join('')}</optgroup><optgroup label="Status e listas">${statusColumns.map((entry) => `<option value="${attr(entry.id)}">${escapeHtml(entry.name)}</option>`).join('')}</optgroup></select></label></form><div class="atlas-v2-dashboard-builder-list">${widgets.map((widget) => `<div><i data-lucide="grip-vertical"></i><span><strong>${escapeHtml(widget.title)}</strong><small>${escapeHtml(widget.type)}</small></span><button type="button" data-action="dashboard-remove-widget" data-widget-id="${attr(widget.id)}" title="Remover"><i data-lucide="trash-2"></i></button></div>`).join('') || '<p>O painel está usando os indicadores automáticos. Adicione um para personalizar.</p>'}</div>`,
-      actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="close-overlay">Fechar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-dashboard-widget-form"><i data-lucide="plus"></i>Adicionar indicador</button>`,
+      subtitle: context.board.name,
+      body: `<div class="atlas-v2-dashboard-builder">${sections.map((section, sectionIndex) => `<section><header><div><strong>${escapeHtml(section.title)}</strong>${section.description ? `<small>${escapeHtml(section.description)}</small>` : ''}</div><div class="atlas-v2-dashboard-builder-actions"><button type="button" data-action="dashboard-move-section" data-section-id="${attr(section.id)}" data-direction="-1" title="Mover setor para cima" ${sectionIndex === 0 ? 'disabled' : ''}><i data-lucide="arrow-up"></i></button><button type="button" data-action="dashboard-move-section" data-section-id="${attr(section.id)}" data-direction="1" title="Mover setor para baixo" ${sectionIndex === sections.length - 1 ? 'disabled' : ''}><i data-lucide="arrow-down"></i></button><button type="button" data-action="dashboard-edit-section" data-section-id="${attr(section.id)}" title="Editar setor"><i data-lucide="pencil"></i></button><button type="button" data-action="dashboard-remove-section" data-section-id="${attr(section.id)}" title="Excluir setor"><i data-lucide="trash-2"></i></button></div></header><div class="atlas-v2-dashboard-builder-list">${(section.widgets || []).map((widget, widgetIndex) => `<div><i data-lucide="${widget.type === 'note' ? 'sticky-note' : widget.type === 'item_list' ? 'list' : 'chart-no-axes-column-increasing'}"></i><span><strong>${escapeHtml(widget.title)}</strong><small>${escapeHtml(labels[widget.type] || 'Indicador')} · ${escapeHtml(widget.type === 'note' ? 'Texto' : dashboardScopeLabel(context.board, widget))}</small></span><div class="atlas-v2-dashboard-builder-actions"><button type="button" data-action="dashboard-move-widget" data-widget-id="${attr(widget.id)}" data-direction="-1" title="Mover cartão para cima" ${widgetIndex === 0 ? 'disabled' : ''}><i data-lucide="arrow-up"></i></button><button type="button" data-action="dashboard-move-widget" data-widget-id="${attr(widget.id)}" data-direction="1" title="Mover cartão para baixo" ${widgetIndex === section.widgets.length - 1 ? 'disabled' : ''}><i data-lucide="arrow-down"></i></button><button type="button" data-action="dashboard-edit-widget" data-widget-id="${attr(widget.id)}" title="Editar cartão"><i data-lucide="pencil"></i></button><button type="button" data-action="dashboard-remove-widget" data-widget-id="${attr(widget.id)}" title="Remover cartão"><i data-lucide="trash-2"></i></button></div></div>`).join('') || '<p>Setor vazio.</p>'}</div><div class="atlas-v2-dashboard-builder-add"><button type="button" data-action="dashboard-add-widget" data-section-id="${attr(section.id)}"><i data-lucide="plus"></i>Indicador ou lista</button><button type="button" data-action="dashboard-add-note" data-section-id="${attr(section.id)}"><i data-lucide="sticky-note"></i>Observação</button></div></section>`).join('') || '<p class="atlas-v2-dashboard-empty">Crie o primeiro setor do painel.</p>'}</div>`,
+      actions: '<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="close-overlay">Fechar</button><button class="atlas-v2-button atlas-v2-button-primary" type="button" data-action="dashboard-add-section"><i data-lucide="plus"></i>Novo setor</button>',
     });
+  }
+
+  function openDashboardSectionEditor(sectionId = '') {
+    const context = findBoard();
+    if (!context || !requirePermission('configure', context, 'editar o painel')) return;
+    const section = dashboardSections(context.board).find((entry) => entry.id === sectionId);
+    openModal({
+      title: section ? 'Editar setor do painel' : 'Novo setor do painel',
+      body: `<form id="atlas-v2-dashboard-section-form" class="atlas-v2-form-grid"><input type="hidden" name="sectionId" value="${attr(section?.id || '')}"><label class="atlas-v2-field is-wide"><span>Nome</span><input name="title" maxlength="70" required autofocus value="${attr(section?.title || '')}" placeholder="Ex.: Acompanhamento de obras"></label><label class="atlas-v2-field is-wide"><span>Descrição</span><textarea name="description" maxlength="160" placeholder="Contexto para a equipe">${escapeHtml(section?.description || '')}</textarea></label></form>`,
+      actions: '<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="dashboard-config">Cancelar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-dashboard-section-form">Salvar setor</button>',
+    });
+  }
+
+  function submitDashboardSection(form) {
+    const context = findBoard();
+    if (!context || !requirePermission('configure', context, 'editar o painel')) return;
+    const data = new FormData(form);
+    const title = String(data.get('title') || '').trim().slice(0, 70);
+    if (!title) return;
+    const sections = ensureDashboardSections(context.board);
+    const section = sections.find((entry) => entry.id === data.get('sectionId'));
+    if (section) { section.title = title; section.description = String(data.get('description') || '').trim().slice(0, 160); }
+    else sections.push({ id: id('dashboard-section'), title, description: String(data.get('description') || '').trim().slice(0, 160), widgets: [] });
+    saveData(section ? 'Setor do painel atualizado' : 'Setor do painel criado');
+    render();
+    openDashboardBuilder();
+  }
+
+  function dashboardColumnOptions(boardEntry, type, selectedId = '') {
+    const accepted = type === 'status_distribution' ? ['status', 'select'] : ['number', 'percentage', 'currency', 'formula'];
+    return `<option value="">Selecione uma coluna</option>${boardEntry.columns.filter((entry) => accepted.includes(entry.type)).map((entry) => `<option value="${attr(entry.id)}" ${entry.id === selectedId ? 'selected' : ''}>${escapeHtml(entry.name)}</option>`).join('')}`;
+  }
+
+  function dashboardItemPickerMarkup(boardEntry, search = '') {
+    const selected = runtime.dashboardDraftItemIds || new Set();
+    const needle = normalizeSearchText(search);
+    const matches = flatBoardItems(boardEntry).filter((entry) => !entry.item.archived && (!needle || normalizeSearchText(`${entry.item.name} ${entry.group.name} ${entry.parent?.name || ''}`).includes(needle)));
+    return `${matches.slice(0, 60).map((entry) => `<label><input type="checkbox" data-dashboard-item-id="${attr(entry.item.id)}" ${selected.has(entry.item.id) ? 'checked' : ''}><span><strong>${escapeHtml(entry.item.name)}</strong><small>${escapeHtml(entry.group.name)}${entry.parent ? ` · ${escapeHtml(entry.parent.name)}` : ''}</small></span></label>`).join('') || '<p>Nenhum registro encontrado.</p>'}${matches.length > 60 ? `<small>Mostrando 60 de ${matches.length}. Refine a busca.</small>` : ''}`;
+  }
+
+  function refreshDashboardItemPicker(boardEntry) {
+    const results = document.getElementById('atlas-v2-dashboard-item-results');
+    const count = document.getElementById('atlas-v2-dashboard-item-count');
+    if (results) results.innerHTML = dashboardItemPickerMarkup(boardEntry, document.getElementById('atlas-v2-dashboard-item-search')?.value || '');
+    if (count) count.textContent = `${runtime.dashboardDraftItemIds?.size || 0} selecionado(s)`;
+  }
+
+  function updateDashboardWidgetFields(form) {
+    const context = findBoard();
+    if (!context || !form) return;
+    const type = form.elements.type.value;
+    const scope = form.elements.scope.value;
+    const needsColumn = ['sum', 'average', 'status_distribution'].includes(type);
+    const column = form.querySelector('[data-dashboard-column]');
+    const scopeField = form.querySelector('[data-dashboard-scope]');
+    const groupField = form.querySelector('[data-dashboard-group]');
+    const itemsField = form.querySelector('[data-dashboard-items]');
+    const noteField = form.querySelector('[data-dashboard-note]');
+    if (column) {
+      const previous = form.elements.columnId.value;
+      form.elements.columnId.innerHTML = dashboardColumnOptions(context.board, type, previous);
+      column.hidden = !needsColumn;
+      form.elements.columnId.required = needsColumn;
+    }
+    if (scopeField) scopeField.hidden = type === 'note';
+    form.querySelector('[data-dashboard-level]').hidden = type === 'note';
+    const level = form.elements.level;
+    level.querySelector('[value="exact"]').hidden = scope !== 'items';
+    if (scope !== 'items' && level.value === 'exact') level.value = 'all';
+    if (groupField) groupField.hidden = type === 'note' || scope !== 'group';
+    form.elements.condition.closest('label').hidden = type === 'note';
+    form.elements.breakdown.closest('label').hidden = type !== 'total';
+    if (itemsField) itemsField.hidden = type === 'note' || scope !== 'items';
+    if (noteField) noteField.hidden = type !== 'note';
+  }
+
+  function openDashboardWidgetEditor(sectionId, widgetId = '', initialType = 'total') {
+    const context = findBoard();
+    if (!context || !requirePermission('configure', context, 'editar o painel')) return;
+    const section = dashboardSections(context.board).find((entry) => entry.id === sectionId);
+    const widget = section?.widgets?.find((entry) => entry.id === widgetId);
+    if (!section) return;
+    runtime.dashboardDraftItemIds = new Set(widget?.itemIds || []);
+    const type = widget?.type || initialType;
+    const scope = widget?.scope || 'all';
+    const options = [['total', 'Total de registros'], ['completed', 'Concluídos'], ['overdue', 'Fora do prazo'], ['sum', 'Soma de uma coluna'], ['average', 'Média de uma coluna'], ['status_distribution', 'Distribuição por status/lista'], ['item_list', 'Lista de elementos'], ['note', 'Observação']];
+    openModal({
+      title: widget ? 'Editar cartão' : 'Adicionar cartão',
+      subtitle: section.title,
+      body: `<form id="atlas-v2-dashboard-widget-form" class="atlas-v2-form-grid"><input type="hidden" name="sectionId" value="${attr(sectionId)}"><input type="hidden" name="widgetId" value="${attr(widgetId)}"><label class="atlas-v2-field is-wide"><span>Título</span><input name="title" maxlength="70" required autofocus value="${attr(widget?.title || '')}" placeholder="Ex.: Obras prioritárias"></label><label class="atlas-v2-field"><span>Tipo de cartão</span><select name="type">${options.map(([value, label]) => `<option value="${value}" ${value === type ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label class="atlas-v2-field" data-dashboard-column><span>Coluna</span><select name="columnId">${dashboardColumnOptions(context.board, type, widget?.columnId)}</select></label><label class="atlas-v2-field is-wide" data-dashboard-scope><span>Registros considerados</span><select name="scope"><option value="all" ${scope === 'all' ? 'selected' : ''}>Quadro inteiro</option><option value="group" ${scope === 'group' ? 'selected' : ''}>Um setor do quadro</option><option value="items" ${scope === 'items' ? 'selected' : ''}>Elementos escolhidos</option></select></label><label class="atlas-v2-field is-wide" data-dashboard-level><span>Nível dos registros</span><select name="level"><option value="all">Elementos e subelementos</option><option value="children" ${widget?.onlySubitems ? 'selected' : ''}>Somente subelementos</option><option value="exact" ${scope === 'items' && !widget?.onlySubitems && widget?.includeSubitems === false ? 'selected' : ''}>Apenas os registros marcados</option></select></label><label class="atlas-v2-field is-wide" data-dashboard-group><span>Setor do quadro</span><select name="groupId">${context.board.groups.map((entry) => `<option value="${attr(entry.id)}" ${entry.id === widget?.groupId ? 'selected' : ''}>${escapeHtml(entry.name)}</option>`).join('')}</select></label><div class="atlas-v2-dashboard-picker is-wide" data-dashboard-items><div><strong>Elementos</strong><span id="atlas-v2-dashboard-item-count"></span></div><input id="atlas-v2-dashboard-item-search" type="search" placeholder="Buscar elemento ou subelemento" autocomplete="off"><div id="atlas-v2-dashboard-item-results" class="atlas-v2-dashboard-picker-results"></div></div><label class="atlas-v2-field is-wide" data-dashboard-note><span>Observação</span><textarea name="text" maxlength="2000" rows="6" placeholder="Escreva a informação para a equipe">${escapeHtml(widget?.text || '')}</textarea></label></form>`,
+      actions: '<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="dashboard-config">Cancelar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-dashboard-widget-form">Salvar cartão</button>',
+    });
+    const editor = document.getElementById('atlas-v2-dashboard-widget-form');
+    editor.elements.level.add(new Option('Somente principais','main'));
+    if (widget?.mainOnly) editor.elements.level.value = 'main';
+    for (const [key,caption,values] of [
+      ['condition','Filtro dinâmico',{...dashboardConditions(),all:'Sem filtro'}],
+      ['breakdown','Gráfico',{none:'Sem gráfico',sector:'Por setor',status:'Por status'}],
+    ]) {
+      const field = document.createElement('label');
+      field.className = 'atlas-v2-field';
+      const span = document.createElement('span');
+      span.textContent = caption;
+      const select = document.createElement('select');
+      select.name = key;
+      for (const [value,label] of Object.entries(values)) select.add(new Option(label,value,false,widget?.[key]===value));
+      field.append(span,select);
+      editor.append(field);
+    }
+    updateDashboardWidgetFields(editor);
+    refreshDashboardItemPicker(context.board);
   }
 
   function submitDashboardWidget(form) {
     const context = findBoard();
-    if (!context) return;
+    if (!context || !requirePermission('configure', context, 'editar o painel')) return;
     const data = new FormData(form);
-    context.board.settings = context.board.settings || {};
-    context.board.settings.dashboardWidgets = Array.isArray(context.board.settings.dashboardWidgets) ? context.board.settings.dashboardWidgets : [];
-    context.board.settings.dashboardWidgets.push({
-      id: id('widget'),
-      title: String(data.get('title') || '').trim() || 'Indicador',
-      type: String(data.get('type') || 'total'),
-      columnId: String(data.get('columnId') || ''),
-    });
-    saveData('Indicador adicionado ao painel');
+    const section = dashboardSections(context.board).find((entry) => entry.id === data.get('sectionId'));
+    if (!section) return;
+    const type = String(data.get('type') || 'total');
+    if (!['total', 'completed', 'overdue', 'sum', 'average', 'status_distribution', 'item_list', 'note'].includes(type)) return;
+    const columnId = String(data.get('columnId') || '');
+    if (['sum', 'average', 'status_distribution'].includes(type) && !context.board.columns.some((entry) => entry.id === columnId && (type === 'status_distribution' ? ['status', 'select'] : ['number', 'percentage', 'currency', 'formula']).includes(entry.type))) {
+      toast('Selecione uma coluna compatível com o indicador.', true); return;
+    }
+    const scope = type === 'note' ? 'all' : String(data.get('scope') || 'all');
+    if (!['all', 'group', 'items'].includes(scope)) return;
+    const groupId = scope === 'group' ? String(data.get('groupId') || '') : '';
+    if (scope === 'group' && !context.board.groups.some((entry) => entry.id === groupId)) { toast('Selecione um setor do quadro.', true); return; }
+    const visibleIds = new Set(flatBoardItems(context.board).filter((entry) => !entry.item.archived).map((entry) => entry.item.id));
+    const itemIds = scope === 'items' ? [...(runtime.dashboardDraftItemIds || new Set())].filter((entry) => visibleIds.has(entry)) : [];
+    if (scope === 'items' && (!itemIds.length || itemIds.length > 200)) { toast('Escolha de 1 a 200 elementos.', true); return; }
+    const persistentSection = ensureDashboardSections(context.board).find((entry) => entry.id === section.id);
+    const widget = persistentSection.widgets.find((entry) => entry.id === data.get('widgetId'));
+    const next = { id: widget?.id || id('widget'), title: String(data.get('title') || '').trim().slice(0, 70), type,
+      columnId: ['sum', 'average', 'status_distribution'].includes(type) ? columnId : '', scope, groupId,
+      itemIds, onlySubitems: type !== 'note' && data.get('level') === 'children', includeSubitems: data.get('level') !== 'exact', text: type === 'note' ? String(data.get('text') || '').trim().slice(0, 2000) : '' };
+    next.mainOnly = type !== 'note' && data.get('level') === 'main';
+    next.breakdown = type === 'total' && ['sector','status'].includes(data.get('breakdown')) ? data.get('breakdown') : '';
+    next.condition = type !== 'note' && Object.hasOwn(dashboardConditions(),data.get('condition')) ? data.get('condition') : 'all';
+    if (!next.title) return;
+    if (widget) Object.assign(widget, next);
+    else persistentSection.widgets.push(next);
+    saveData(widget ? 'Cartão do painel atualizado' : 'Cartão adicionado ao painel');
+    render();
     openDashboardBuilder();
   }
 
   function removeDashboardWidget(widgetId) {
     const context = findBoard();
-    if (!context) return;
-    context.board.settings.dashboardWidgets = (context.board.settings?.dashboardWidgets || []).filter((entry) => entry.id !== widgetId);
-    saveData('Indicador removido do painel');
+    if (!context || !requirePermission('configure', context, 'editar o painel')) return;
+    const section = ensureDashboardSections(context.board).find((entry) => entry.widgets.some((widget) => widget.id === widgetId));
+    if (!section) return;
+    section.widgets = section.widgets.filter((entry) => entry.id !== widgetId);
+    saveData('Cartão removido do painel');
+    render();
     openDashboardBuilder();
+  }
+
+  function moveDashboardEntry(sectionId, widgetId, direction) {
+    const context = findBoard();
+    if (!context || !requirePermission('configure', context, 'editar o painel')) return;
+    const sections = ensureDashboardSections(context.board);
+    const section = sections.find((entry) => entry.id === sectionId || entry.widgets.some((widget) => widget.id === widgetId));
+    const collection = widgetId ? section?.widgets : sections;
+    const index = collection?.findIndex((entry) => entry.id === (widgetId || sectionId)) ?? -1;
+    const target = index + (Number(direction) < 0 ? -1 : 1);
+    if (index < 0 || target < 0 || target >= collection.length) return;
+    [collection[index], collection[target]] = [collection[target], collection[index]];
+    saveData(widgetId ? 'Cartão reposicionado' : 'Setor do painel reposicionado');
+    render();
+    openDashboardBuilder();
+  }
+
+  function removeDashboardSection(sectionId) {
+    const context = findBoard();
+    if (!context || !requirePermission('configure', context, 'editar o painel')) return;
+    const section = dashboardSections(context.board).find((entry) => entry.id === sectionId);
+    if (!section) return;
+    openModal({
+      title: 'Excluir setor do painel',
+      body: `<p>O setor ${escapeHtml(section.title)} e seus ${section.widgets?.length || 0} cartão(ões) serão removidos. Os registros do quadro não serão alterados.</p>`,
+      actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="dashboard-config">Cancelar</button><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="dashboard-confirm-remove-section" data-section-id="${attr(sectionId)}">Excluir setor</button>`,
+    });
+  }
+
+  function confirmRemoveDashboardSection(sectionId) {
+    const context = findBoard();
+    if (!context || !requirePermission('configure', context, 'editar o painel')) return;
+    context.board.settings.dashboardSections = ensureDashboardSections(context.board).filter((entry) => entry.id !== sectionId);
+    saveData('Setor removido do painel');
+    render();
+    openDashboardBuilder();
+  }
+
+  function openDashboardItem(itemId) {
+    const context = findBoard();
+    const found = context && findItem(context.board, itemId);
+    if (!found) return;
+    context.board.activeView = 'table';
+    runtime.boardSearch = found.item.name;
+    const search = document.getElementById('atlas-v2-board-search');
+    if (search) search.value = runtime.boardSearch;
+    render();
   }
 
   function calendarMonth(boardEntry) {
@@ -13080,6 +13758,67 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }
   }
 
+  function reorderedItemCollection(collection, sourceId, targetId, after = false) {
+    const from = collection.findIndex((entry) => entry.id === sourceId);
+    if (from < 0 || sourceId === targetId || (targetId && !collection.some((entry) => entry.id === targetId))) return null;
+    const ordered = [...collection];
+    const [moving] = ordered.splice(from, 1);
+    const target = targetId ? ordered.findIndex((entry) => entry.id === targetId) : ordered.length;
+    ordered.splice(target + (targetId && after ? 1 : 0), 0, moving);
+    return ordered.some((entry, index) => entry !== collection[index]) ? ordered : null;
+  }
+
+  async function reorderItemWithinBoard(sourceId, targetId, after = false) {
+    if (runtime.itemReorderPending) return;
+    runtime.itemReorderPending = true;
+    try {
+      const remote = runtime.remoteMode && Boolean(runtime.authClient);
+      if (remote) {
+        if (!await confirmServerConnection()) throw new Error('Aguarde a conexão com o servidor antes de reorganizar.');
+        if (runtime.remoteSyncing || !await syncRemoteData()) throw new Error('Conclua a sincronização pendente e tente novamente.');
+      }
+      const context = findBoard();
+      const source = context && findItem(context.board, sourceId);
+      const target = targetId && context && findItem(context.board, targetId);
+      if (!source || (targetId && !target) || (target && source.collection !== target.collection)) {
+        throw new Error('Solte o registro sobre outro do mesmo nível e setor.');
+      }
+      const ordered = reorderedItemCollection(source.collection, sourceId, targetId, after);
+      if (!ordered) return;
+      const changed = ordered.map((entry, index) => ({ entry, index }))
+        .filter(({ entry, index }) => Number(entry.order) !== index || source.collection[index] !== entry);
+      if (changed.some(({ entry }) => !hasPermission('edit', { ...context, groupId: source.group.id, itemId: entry.id }))) {
+        throw new Error('Você não tem permissão para reorganizar todos os registros afetados.');
+      }
+      if (remote) {
+        const rows = changed.map(({ entry, index }) => ({
+          ...remoteItemRowForAttachment(context, findItem(context.board, entry.id)),
+          ordem: index,
+        }));
+        const conflicts = await verifyRemoteSyncConflicts('atlas_v2_items', rows, [], runtime.remoteRows?.atlas_v2_items);
+        if (conflicts.length) throw new Error('Outro usuário alterou estes registros. Atualize o quadro e tente novamente.');
+        const { data, error } = await runtime.authClient.rpc('atlas_v2_apply_sync_batch', {
+          p_changes: { atlas_v2_items: rows }, p_removals: {},
+        });
+        if (error) throw error;
+        if (!data?.success || Number(data.applied) !== rows.length) throw new Error('O servidor não confirmou a nova ordem.');
+        rows.forEach((row) => replaceRemoteBaselineRow('atlas_v2_items', {
+          ...(runtime.remoteRows?.atlas_v2_items || []).find((entry) => entry.id === row.id), ...row,
+        }));
+      }
+      source.collection.splice(0, source.collection.length, ...ordered);
+      ordered.forEach((entry, index) => { entry.order = index; });
+      delete runtime.columnSort[groupFilterScope(context.board, source.group)];
+      saveData('Registro reposicionado', { remote: !remote });
+      render();
+    } catch (error) {
+      console.error('Atlas V2: falha ao reorganizar registro.', error);
+      toast(`Não foi possível reorganizar: ${error.message || error}`, true);
+    } finally {
+      runtime.itemReorderPending = false;
+    }
+  }
+
   function openCreateModal(defaultType = 'board') {
     if (!requirePermission('configure', findBoard(), 'criar estruturas')) return;
     const workspace = currentWorkspace();
@@ -13276,6 +14015,15 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
         const created = board({ id: boardId, name, description, access, icon: saved.icon || 'layout-template', views: deepClone(saved.views || ['table']), settings: deepClone(saved.settings || {}), columns, groups, storageConnectionId });
         created.settings.slaDateColumnId = columnIds.get(created.settings.slaDateColumnId) || created.settings.slaDateColumnId || '';
         created.settings.dashboardWidgets = (created.settings.dashboardWidgets || []).map((entry) => ({ ...entry, id: id('widget'), columnId: columnIds.get(entry.columnId) || entry.columnId || '' }));
+        if (Array.isArray(created.settings.dashboardSections)) {
+          created.settings.dashboardSections = created.settings.dashboardSections.map((section) => ({
+            ...section, id: id('dashboard-section'), widgets: (section.widgets || []).map((widget) => ({
+              ...widget, id: id('widget'), columnId: columnIds.get(widget.columnId) || '',
+              groupId: groupIds.get(widget.groupId) || '', itemIds: [],
+              scope: widget.scope === 'items' ? 'all' : widget.scope,
+            })),
+          }));
+        }
         (saved.automations || []).forEach((automation) => runtime.data.automations.push({
           ...deepClone(automation),
           id: id('automation'),
@@ -13920,6 +14668,312 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     refreshIcons(root);
   }
 
+
+  const folderKey = name => String(name).normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR');
+
+  async function readFolderBatch(files) {
+    if (files.length > 500) throw new Error('Selecione até 500 arquivos por lote.');
+    const folders = new Map();
+    const names = new Set();
+    let ignored = 0;
+    for (const file of files) {
+      const parts = file.webkitRelativePath.split('/');
+      parts.pop();
+      if (!parts.length) throw new Error('Escolha uma pasta em um navegador compatível.');
+      if ([...parts,file.name].some(p=>p.startsWith('.') || p==='__MACOSX') || /^(thumbs\.db|desktop\.ini)$/i.test(file.name)) {
+        ignored++;
+        continue;
+      }
+      validateAttachmentFile(file);
+      const path = parts.join('/');
+      const name = parts.at(-1).trim();
+      if (!name || name.length>120) throw new Error('Nome de pasta inválido ou acima de 120 caracteres: '+path);
+      if (!folders.has(path)) {
+        if (names.has(folderKey(name))) throw new Error('Duas pastas chamadas “'+name+'”. Renomeie uma delas para evitar misturar os registros.');
+        folders.set(path,{path,name,image:[],file:[],text:[]});
+        names.add(folderKey(name));
+      }
+      const folder = folders.get(path);
+      if (/\.(txt|md)$/i.test(file.name)) {
+        if (file.size>64000) throw new Error(file.name+': texto acima de 64 KB.');
+        const bytes = await file.arrayBuffer();
+        let content;
+        try { content = new TextDecoder('utf-8',{fatal:true}).decode(bytes); }
+        catch { content = new TextDecoder('windows-1252').decode(bytes); }
+        if (!content.trim() || content.includes('\0')) throw new Error('Texto vazio ou inválido: '+file.name);
+        folder.text.push({name:file.name,content:content.trim()});
+      } else if (file.type.startsWith('image/')) folder.image.push(file);
+      else folder.file.push(file);
+    }
+    if (!folders.size) throw new Error('Nenhum arquivo disponível para importar.');
+    return {folders:[...folders.values()],ignored};
+  }
+
+  function folderPlan(context,group,batch,columns) {
+    const rows = new Map();
+    for(const entry of group.items) {
+      const key=folderKey(entry.name);
+      if (!rows.has(key)) rows.set(key,[]);
+      rows.get(key).push(entry);
+    }
+    return batch.folders.map(folder=>{
+      const matches=rows.get(folderKey(folder.name)) || [];
+      const entry=matches[0];
+      if(matches.length>1 || entry?.archived) throw new Error(folder.name+': há registros homônimos ou arquivados no setor. Revise antes de importar.');
+      const scope={...context,groupId:group.id,itemId:entry?.id};
+      const permission=entry?'edit':'create';
+      if(!hasPermission(permission,scope)) throw new Error('Sem permissão para '+(entry?'editar ':'criar ')+folder.name);
+      const changes=[];
+      const skipped=[];
+      for(const [type,col] of Object.entries(columns)) {
+        const files=folder[type];
+        if(!files.length || !col) continue;
+        if(!columnAppliesToGroup(col,group.id) || !hasPermission(permission,{...scope,columnId:col.id}))
+          throw new Error('Sem permissão para preencher '+col.name+' em '+folder.name);
+        const value=entry?.values?.[col.id];
+        if(type==='text') {
+          const original=String(value??'');
+          let text=original;
+          for(const file of files) {
+            if (('\n\n'+text+'\n\n').includes('\n\n'+file.content+'\n\n')) skipped.push(file.name);
+            else text+=(text?'\n\n':'')+file.content;
+          }
+          if(text.length>64000) throw new Error(folder.name+': a soma dos textos excede 64 mil caracteres.');
+          if(text!==original) changes.push({col,text,original});
+        } else {
+          const current=normalizeImageEntries(value);
+          const count=columnIsVersioned(col)?attachmentDocuments(current).length:current.length;
+          const pending=files.filter(file=>{
+            if(!current.some(a=>a.name===file.name && Number(a.size)===file.size)) return true;
+            skipped.push(file.name);
+            return false;
+          });
+          if(count+pending.length>12) throw new Error(folder.name+' · '+col.name+': limite de 12 anexos por campo.');
+          if(pending.length) changes.push({col,files:pending});
+        }
+      }
+      return {folder,entry,changes,skipped};
+    });
+  }
+
+  async function verifyFolderTargets(board,group,plan) {
+    const records=await readRemoteTable('atlas_v2_items',{
+      select:'id,nome,parent_item_id,arquivado',eq:{board_id:board.id,group_id:group.id},order:'id',
+    });
+    const names=new Map();
+    for(const record of records) {
+      if(record.parent_item_id || record.arquivado) continue;
+      const name=folderKey(record.nome);
+      if(!names.has(name)) names.set(name,[]);
+      names.get(name).push(record.id);
+    }
+    const edited=plan.filter(row=>row.entry && row.changes.some(change=>change.text));
+    const values=await readRemoteTableByIds('atlas_v2_item_values',edited.map(row=>row.entry.id),{
+      select:'item_id,column_id,valor',order:['item_id','column_id'],
+    });
+    const texts=new Map(values.map(v=>[v.item_id+':'+v.column_id,v.valor]));
+    for(const {folder,entry,changes} of plan) {
+      if(!changes.length) continue;
+      const ids=names.get(folderKey(folder.name)) || [];
+      if(ids.length>1 || ids[0]!==entry?.id) throw new Error(folder.name+': o setor mudou no servidor. Recarregue o quadro antes de tentar novamente.');
+      for(const change of changes) {
+        if(entry && change.text && String(texts.get(entry.id+':'+change.col.id)??'')!==change.original)
+          throw new Error(folder.name+': o texto mudou no servidor. Atualize o quadro.');
+      }
+    }
+  }
+
+  async function createFolderColumns(context,group,columns) {
+    if(!columns.length) return;
+    if(!hasPermission('configure',context)) throw new Error('Sem permissão para criar colunas.');
+    const board=context.board;
+    if(!authTestMode()) {
+      const rows=columns.map((c,i)=>remoteColumnRow(board,c,board.columns.length+i));
+      const {data,error}=await runtime.authClient.rpc('atlas_v2_apply_sync_batch',{p_changes:{atlas_v2_columns:rows},p_removals:{}});
+      if(error || !data?.success || Number(data.applied)!==rows.length) throw new Error('O servidor não confirmou as novas colunas.');
+      rows.forEach(row=>replaceRemoteBaselineRow('atlas_v2_columns',row));
+    }
+    for(const c of columns) if(!board.columns.some(old=>old.id===c.id)) board.columns.push(c);
+    saveData('Colunas criadas para importação de pastas',{remote:false});
+  }
+
+  async function importFolderRow(context,group,row) {
+    const {folder,changes}=row;
+    let entry=row.entry;
+    if(!entry) {
+      const initial={};
+      for(const change of changes) if(change.text) initial[change.col.id]=change.text;
+      entry=item(id('item'),group.id,folder.name,initial);
+      entry.order=nextItemOrder(group.items);
+      if(!await confirmNewItem(context,group,entry)) throw new Error('Criação não confirmada pelo servidor.');
+      if(!findItem(context.board,entry.id)) group.items.push(entry);
+      runtime.loadedItemValues.add(String(entry.id));
+      runLocalAutomations('item_created',context.board,entry);
+      saveData('Registro criado por pasta',{remote:false});
+    }
+    for(const {col,files,text,original} of changes) {
+      if(text && !row.entry) continue;
+      const found=findItem(context.board,entry.id);
+      if(!found || found.group.id!==group.id || findBoard()?.board!==context.board ||
+          !hasPermission('edit',{...context,groupId:group.id,itemId:entry.id,columnId:col.id}))
+        throw new Error('Registro movido, indisponível ou sem permissão de edição.');
+      if(files) await addAttachmentsToCell({files},context,found,col,true);
+      else {
+        if(String(found.item.values[col.id]??'')!==original) throw new Error('Texto alterado durante a importação.');
+        if(authTestMode()) found.item.values[col.id]=text;
+        else if(!await commitRemoteItemValueChange(context,found,col,original,text)) throw new Error('Texto não confirmado.');
+      }
+    }
+  }
+
+
+  function openFolderImport(context,initialGroup) {
+    const {board}=context;
+    if(!board.groups.length) return toast('Crie um setor antes de importar.',true);
+    openModal({
+      title:'Importar pasta',
+      subtitle:board.name+' · Cada pasta com arquivos corresponde a um registro.',
+      body:'<div class="atlas-folder-import">'+
+        '<label class="atlas-v2-field"><span>Setor de destino</span><select name="folderGroup">'+board.groups.map(g=>'<option value="'+attr(g.id)+'">'+escapeHtml(g.name)+'</option>').join('')+'</select></label>'+
+        '<label class="atlas-v2-field"><span>Pasta e subpastas</span><input type="file" webkitdirectory multiple><small>Até 500 arquivos. Textos TXT e MD serão acrescentados ao conteúdo atual.</small></label>'+
+        '<div class="atlas-folder-map"></div><strong role="status"></strong><div role="alert"></div><div class="atlas-folder-preview"></div></div>',
+      actions:'<button class="atlas-v2-button" type="button" id="folder-back">Voltar</button><button type="button" class="atlas-v2-button atlas-v2-button-primary" id="folder-confirm" disabled><i data-lucide="upload"></i>Importar</button>',
+    });
+    const root=document.querySelector('.atlas-folder-import');
+    const picker=root.querySelector('input'), sector=root.querySelector('select');
+    const map=root.querySelector('.atlas-folder-map'), list=root.querySelector('.atlas-folder-preview');
+    const status=root.querySelector('[role=status]'), error=root.querySelector('[role=alert]');
+    const apply=document.getElementById('folder-confirm'), back=document.getElementById('folder-back');
+    back.onclick=openImportModal;
+    if(initialGroup) sector.value=initialGroup;
+    const labels={image:'Imagens',text:'Texto',file:'Arquivos'};
+    let batch,plan,group,columns,created,busy=false;
+    function preview(){
+      apply.disabled=true;
+      status.textContent=error.textContent=list.textContent='';
+      if(!batch) return;
+      try {
+        columns={};
+        created=[];
+        for(const select of map.querySelectorAll('select')) {
+          const type=select.name;
+          if(select.value==='skip') continue;
+          if(select.value==='new') {
+            const col=column(id('col'),labels[type],type,{settings:{group_id:group.id}});
+            created.push(col);
+            columns[type]=col;
+          } else {
+            const col=board.columns.find(c=>c.id===select.value && c.type===type);
+            if(!col) throw new Error('Selecione uma coluna para '+labels[type]+'.');
+            columns[type]=col;
+          }
+        }
+        plan=folderPlan(context,group,batch,columns);
+        const changed=plan.filter(r=>r.changes.length);
+        const added=changed.filter(r=>!r.entry).length;
+        status.textContent=added+' novo(s) · '+(changed.length-added)+' atualização(ões) · '+created.length+' nova(s) coluna(s)';
+        if(batch.ignored) status.textContent+=' · '+batch.ignored+' oculto(s) ignorado(s)';
+        for(const {folder,entry,changes,skipped} of plan) {
+          const row=document.createElement('article'), title=document.createElement('strong');
+          title.textContent=folder.path+' · '+(!changes.length?'Sem alterações':entry?'Atualizar':'Criar');
+          row.append(title);
+          for(const type of Object.keys(labels)){
+            if(!folder[type].length) continue;
+            const line=document.createElement('small');
+            line.textContent=(columns[type]?.name || 'Ignorar')+' ← '+folder[type].map(f=>f.name).join(', ');
+            row.append(line);
+          }
+          if(skipped.length) {
+            const note=document.createElement('small');
+            note.textContent='Já presentes (texto igual ou mesmo nome e tamanho): '+skipped.join(', ');
+            row.append(note);
+          }
+          list.append(row);
+        }
+        apply.disabled=!changed.length;
+      } catch(e) { error.textContent=e.message; }
+    }
+    function mapping(){
+      group=board.groups.find(g=>g.id===sector.value);
+      map.replaceChildren();
+      if(!batch || !group) return;
+      for(const [type,label] of Object.entries(labels)) {
+        if(!batch.folders.some(f=>f[type].length)) continue;
+        const field=document.createElement('label'), select=document.createElement('select');
+        field.className='atlas-v2-field';
+        field.textContent=label;
+        select.name=type;
+        const choices=columnsForGroup(board,group.id).filter(c=>c.type===type);
+        if(choices.length>1) select.add(new Option('Escolha a coluna',''));
+        for(const c of choices) select.add(new Option(c.name,c.id));
+        if(!choices.length && hasPermission('configure',context)) select.add(new Option('Criar: '+label,'new'));
+        if(!select.length) select.add(new Option('Sem coluna',''));
+        select.add(new Option('Ignorar','skip'));
+        select.onchange=preview;
+        field.append(select); map.append(field);
+      }
+      preview();
+    }
+    sector.onchange=mapping;
+    picker.onchange=async()=>{
+      batch=null;
+      map.replaceChildren(); preview();
+      if(!picker.files.length) return;
+      picker.disabled=sector.disabled=true;
+      status.textContent='Conferindo pastas e registros…';
+      try {
+        const parsed=await readFolderBatch([...picker.files]);
+        const names=new Set(parsed.folders.map(folder=>folderKey(folder.name)));
+        const itemIds=board.groups.flatMap(g=>g.items.filter(r=>names.has(folderKey(r.name))).map(r=>r.id));
+        if(runtime.remoteMode && itemIds.length && !await hydrateBoardRemoteData(board.id,{itemIds,renderAfter:false}))
+          throw new Error('Não foi possível conferir os registros.');
+        batch=parsed;
+        mapping();
+      } catch(e) { status.textContent=''; error.textContent=e.message; }
+      finally { picker.disabled=sector.disabled=false; }
+    };
+    apply.onclick=async()=>{
+      if(busy || apply.disabled) return;
+      busy=runtime.folderImportBusy=true;
+      const controls=[picker,sector,...map.querySelectorAll('select'),back,apply];
+      controls.forEach(el=>el.disabled=true);
+      let done=0,path='';
+      const active=()=>root.isConnected && findBoard()?.board===board && board.groups.includes(group);
+      try {
+        if(!active() || (!authTestMode() && !await confirmServerConnection())) throw new Error('Quadro ou servidor indisponível.');
+        const signature=rows=>JSON.stringify(rows.map(r=>[r.entry?.id,r.changes.map(c=>[c.col.id,c.text,c.files?.map(f=>f.name)])]));
+        if(signature(plan)!==signature(folderPlan(context,group,batch,columns))) throw new Error('O setor mudou. Confira novamente.');
+        if(plan.some(r=>r.changes.some(c=>c.files)) && !authTestMode()){
+          const storage=storageForContext(context);
+          if(!storage?.appScriptUrl || !storage.folderId || storage.status==='disabled') throw new Error('Armazenamento indisponível.');
+        }
+        if(!authTestMode()) await verifyFolderTargets(board,group,plan);
+        if(!active()) throw new Error('O quadro mudou.');
+        await createFolderColumns(context,group,created);
+        const pending=plan.filter(r=>r.changes.length);
+        for(const row of pending) {
+          path=row.folder.path;
+          if(!active()) throw new Error('O quadro mudou.');
+          const current=folderPlan(context,group,{folders:[row.folder]},columns);
+          if(signature([row])!==signature(current)) throw new Error('O registro mudou. Confira a prévia.');
+          status.textContent=(done+1)+' de '+pending.length+' · '+path;
+          await importFolderRow(context,group,row);
+          done++;
+        }
+        closeOverlay();
+        toast('Importação concluída: '+done+' registro(s).');
+      } catch(e) {
+        const notice=done+' registro(s) concluído(s). '+(path?'Interrompido em '+path+': ':'')+e.message+' Os envios confirmados foram mantidos.';
+        controls.forEach(el=>el.disabled=false);
+        if(active()) { mapping(); error.textContent=notice; }
+        else toast(notice,true);
+      } finally {
+        busy=runtime.folderImportBusy=false;
+        render();
+      }
+    };
+  }
+
   function openImportModal() {
     // Sair da revisao pelo botao "Voltar" e uma escolha explicita: desliga a
     // protecao para que o proprio modal de envio feche normalmente depois.
@@ -13932,8 +14986,9 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       title: 'Importador universal',
       subtitle: 'O Atlas identifica colunas, grupos e hierarquia antes de importar.',
       body: `<form id="atlas-v2-import-form" class="atlas-v2-form-grid"><label class="atlas-v2-field is-wide"><span>Planilha ou KMZ</span><input name="file" type="file" accept=".csv,.xlsx,.xls,.xlsm,.ods,.kmz,.kml" required><small>CSV, Excel, OpenDocument, KML ou KMZ · até 15 MB e 5.000 registros</small></label><label class="atlas-v2-field is-wide"><span>Grupo padrão</span><select name="groupId">${context.board.groups.map((entry) => `<option value="${attr(entry.id)}">${escapeHtml(entry.name)}</option>`).join('')}</select><small>Usado quando o arquivo não tiver pasta, grupo ou setor.</small></label><label class="atlas-v2-check-row is-wide"><input name="skipDuplicates" type="checkbox" checked><span><strong>Ignorar possíveis duplicados</strong><small>Compara nome, grupo e elemento pai antes de criar o registro.</small></span></label>${reversibleBatch ? `<div class="atlas-v2-import-rollback is-wide"><i data-lucide="history"></i><span><strong>Último lote: ${escapeHtml(reversibleBatch.fileName || 'Importação')}</strong><small>${reversibleBatch.itemIds.length} registro(s) importado(s) em ${formatDateTime(reversibleBatch.createdAt)}</small></span><button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="rollback-import" data-batch-id="${attr(reversibleBatch.id)}"><i data-lucide="undo-2"></i>Desfazer lote</button></div>` : ''}</form>`,
-      actions: `<button class="atlas-v2-button atlas-v2-button-quiet" type="button" data-action="close-overlay">Cancelar</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-import-form"><i data-lucide="scan-search"></i>Analisar arquivo</button>`,
+      actions: `<button class="atlas-v2-button" type="button" id="atlas-folder-open"><i data-lucide="folder-open"></i>Importar pasta</button><button class="atlas-v2-button atlas-v2-button-primary" type="submit" form="atlas-v2-import-form"><i data-lucide="scan-search"></i>Analisar arquivo</button>`,
     });
+    document.getElementById('atlas-folder-open').onclick = () => openFolderImport(context,document.querySelector('#atlas-v2-import-form [name=groupId]').value);
   }
 
   function importHeaderScore(matrix, rowIndex) {
@@ -14014,6 +15069,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
 
   function inferImportType(header, rows) {
     const key = normalizeSearchText(header);
+    if (/^(status|situacao|prioridade|status da obra|situacao atual)$/.test(key)) return 'status';
     const values = rows.map((row) => String(row[header] ?? '').trim()).filter(Boolean).slice(0, 100);
     if (/imagem|foto|anexo|arquivo|documento/.test(key)) return /imagem|foto/.test(key) ? 'image' : 'file';
     if (/responsavel|equipe|colaborador|tecnico|aberto por/.test(key)) return 'person';
@@ -14037,6 +15093,11 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     if (/^(pai|elementopai|itempai|registropai|obrapai|projetopai|parent)$/.test(key)) return '__parent__';
     const normalizedName = (value) => normalizeSearchText(value).replace(/\s+/g, '');
     const exact = context.board.columns.find((entry) => normalizedName(entry.name) === key);
+    if (inferredType === 'status' && !exact) {
+      const statuses = context.board.columns.filter(entry => entry.type === 'status' && !entry.settings?.group_id);
+      if (/^(status|situacao|situacaoatual)$/.test(key) && statuses.length === 1 && /^(status|situacao|situacaoatual)$/.test(normalizedName(statuses[0].name))) return statuses[0].id;
+      return '__new__:status';
+    }
     const close = context.board.columns.find((entry) => {
       const columnKey = normalizedName(entry.name);
       return key.length > 3 && columnKey.length > 3 && (columnKey.includes(key) || key.includes(columnKey));
@@ -14121,7 +15182,17 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
         inferredTypes[header] = inferImportType(header, rows);
         mapping[header] = autoImportMapping(context, header, index, inferredTypes[header]);
       });
-      if (!headers.some((header) => mapping[header] === '__name__')) mapping[headers[0]] = '__name__';
+      const used = new Set();
+      for (const header of headers) {
+        const destination = mapping[header];
+        if (destination.startsWith('__new__:')) continue;
+        if (used.has(destination)) mapping[header] = '__new__:' + inferredTypes[header];
+        else used.add(destination);
+      }
+      if (!headers.some((header) => mapping[header] === '__name__')) {
+        const candidate = headers.find(header => inferredTypes[header] === 'text' && mapping[header].startsWith('__new__:'));
+        if (candidate) mapping[candidate] = '__name__';
+      }
       runtime.importPreview = {
         fileName: file.name,
         groupId: String(groupId),
@@ -14155,6 +15226,64 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     return options.map(([value, label]) => `<option value="${attr(value)}" ${value === selected ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('');
   }
 
+  function offerImportReview(context, preview) {
+    const form = document.getElementById('atlas-v2-import-confirm-form');
+    if (!form || !runtime.authSession?.access_token || /\.km[lz]$/i.test(preview.fileName)) return;
+    const question = JSON.stringify(preview.headers);
+    const box = document.createElement('div');
+    box.className = 'atlas-v2-import-options';
+    box.innerHTML = '<button type="button" class="atlas-v2-button atlas-v2-button-quiet">Revisar com IA</button><small role="status">A IA local analisa apenas os nomes das colunas.</small>';
+    form.prepend(box);
+    const button = box.querySelector('button'), status = box.querySelector('small');
+    if (question.length > 800) {
+      button.disabled = true;
+      status.textContent = 'Cabeçalhos muito longos para a IA. Revise o mapeamento local abaixo.';
+    }
+    button.onclick = async () => {
+      if (!window.confirm('Analisar estes cabeçalhos no servidor do Atlas?\n\n' + preview.headers.join(' · '))) return;
+      button.disabled = true;
+      status.textContent = 'Revisando cabeçalhos…';
+      try {
+        const response = await fetch('/atlas-api/v1/help/ask', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + runtime.authSession.access_token },
+          body: JSON.stringify({ mode: 'headers', question, consent: 'local' }), signal: AbortSignal.timeout(25000),
+        });
+        const result = await response.json();
+        if (!response.ok || !Array.isArray(result.types) || result.types.length !== preview.headers.length) throw new Error();
+        if (!form.isConnected || runtime.importPreview !== preview || findBoard()?.board !== context.board) return;
+        box.querySelectorAll('[data-suggestion]').forEach(node => node.remove());
+        let count = 0;
+        result.types.forEach((type, i) => {
+          if (!['name','group','parent','status'].includes(type)) return;
+          const header = preview.headers[i], select = form.elements.namedItem('map:' + header);
+          const target = type === 'status' ? '__new__:status' : '__' + type + '__';
+          if (!select || select.value === target || (type === 'status' && context.board.columns.some(c => c.id === select.value && c.type === 'status'))) return;
+          const suggestion = document.createElement('button');
+          suggestion.type = 'button';
+          suggestion.className = 'atlas-v2-button atlas-v2-button-quiet';
+          suggestion.dataset.suggestion = type;
+          const label = { name: 'Nome', group: 'Setor', parent: 'Pai', status: 'Nova coluna de status' }[type];
+          suggestion.textContent = header + ' → ' + label;
+          suggestion.onclick = () => {
+            for (const other of preview.headers) {
+              const previous = form.elements.namedItem('map:' + other);
+              if (type !== 'status' && previous !== select && previous.value === target) previous.value = '__new__:' + preview.inferredTypes[other];
+            }
+            if (type === 'status' && !Array.from(select.options).some(o => o.value === target)) select.add(new Option(label, target));
+            select.value = target;
+            suggestion.remove();
+            status.textContent = 'Revise as alterações antes de confirmar a importação.';
+          };
+          box.append(suggestion);
+          count++;
+        });
+        status.textContent = count ? 'Clique nas sugestões que deseja aplicar:' : 'Nenhuma mudança sugerida.';
+      } catch {
+        status.textContent = 'Revisão com IA indisponível. O mapeamento local foi mantido.';
+      } finally { button.disabled = false; }
+    };
+  }
+
   function openImportPreview() {
     const context = findBoard();
     const preview = runtime.importPreview;
@@ -14178,6 +15307,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       document.getElementById('atlas-v2-import-confirm-form')?.insertAdjacentHTML('afterbegin',
         `<div class="atlas-v2-import-options"><label class="atlas-v2-check-row"><input name="sameGroup" type="checkbox" ${preview.sameGroup ? 'checked' : ''}><span><strong>Importar tudo no mesmo setor</strong><small>Ignora as pastas do KMZ e usa o setor escolhido antes da análise.</small></span></label><label class="atlas-v2-field"><span>Tipo de item principal</span><select name="mainType"><option value="">Nenhum; manter a hierarquia do KMZ</option>${types.map((type) => `<option value="${attr(type)}" ${type === preview.mainType ? 'selected' : ''}>${escapeHtml(type)}</option>`).join('')}</select><small>Outros tipos na mesma coordenada serão subitens. Requer um único setor.</small></label></div>`);
     }
+    offerImportReview(context, preview);
     // Liga a protecao contra fechamento acidental (Esc, clique fora, botao X).
     runtime.importReviewOpen = true;
     runtime.importDiscardOpen = false;
@@ -14211,6 +15341,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   //     e cancelar o descarte, nao confirma-lo);
   //   - com a revisao aberta -> pede confirmacao antes de jogar fora.
   function requestCloseOverlay() {
+    if(runtime.folderImportBusy) return toast('Aguarde a conclusão da importação.');
     if (globalThis.AtlasPublicForms?.shouldPreventClose()) return;
     if (runtime.importDiscardOpen) {
       openImportPreview();
@@ -14225,6 +15356,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
 
   function importedColumnValue(columnEntry, rawValue) {
     const value = String(rawValue ?? '').trim();
+    if (['status', 'select'].includes(columnEntry.type)) return value;
     if (columnEntry.type === 'checkbox') return /^(sim|true|yes|1|x|ok)$/i.test(value);
     if (columnEntry.type === 'date') return importDateValue(value);
     if (['number', 'currency', 'percentage'].includes(columnEntry.type)) {
@@ -14275,6 +15407,9 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     const data = new FormData(form);
     const mapping = {};
     preview.headers.forEach((header) => { mapping[header] = String(data.get(`map:${header}`) || ''); });
+    const destinations = Object.values(mapping).filter(value => value && !value.startsWith('__new__:'));
+    if (!preview.kmz && !destinations.includes('__name__')) return toast('Escolha uma coluna para o nome do registro.', true);
+    if (new Set(destinations).size !== destinations.length) return toast('Duas colunas apontam para o mesmo campo. Revise o mapeamento para não perder valores.', true);
     const nameHeader = preview.headers.find((header) => mapping[header] === '__name__') || preview.headers[0];
     const groupHeader = preview.headers.find((header) => mapping[header] === '__group__');
     const parentHeader = preview.headers.find((header) => mapping[header] === '__parent__');
@@ -14314,6 +15449,9 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       .map((entry) => importDuplicateKey(entry.group?.id || '', entry.parent?.name || '', entry.item.name)));
     const createdIds = [];
     const importedParents = new Map();
+    const catalogs = new Map();
+    let optionsChanged = false;
+    const canConfigure = hasPermission('configure', context);
     const groupIdsBeforeImport = new Set(context.board.groups.map((entry) => entry.id));
     let skipped = 0;
     closeOverlay();
@@ -14343,7 +15481,20 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       preview.headers.forEach((header) => {
         const columnId = mapping[header];
         const columnEntry = context.board.columns.find((entry) => entry.id === columnId);
-        if (columnEntry) newItem.values[columnId] = importedColumnValue(columnEntry, row[header]);
+        if (!columnEntry) return;
+        const value = importedColumnValue(columnEntry, row[header]);
+        newItem.values[columnId] = value;
+        if (!value || !canConfigure || !['status', 'select'].includes(columnEntry.type)) return;
+        if (!catalogs.has(columnId)) {
+          const options = columnEntry.options || [];
+          catalogs.set(columnId, new Set(options.map(entry => typeof entry === 'string' ? entry : entry.label)));
+        }
+        const labels = catalogs.get(columnId);
+        // Limita o tamanho do seletor, não os valores preservados nas células.
+        if (labels.has(value) || labels.size >= 50) return;
+        (columnEntry.options ||= []).push(columnEntry.type === 'status' ? defaultStatusOption(value, labels.size) : value);
+        labels.add(value);
+        optionsChanged = true;
       });
       if (parentName) {
         const parentKey = `${target.id}:${normalizeSearchText(parentName)}`;
@@ -14399,7 +15550,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     try {
       setOperationProgress('Enviando importação ao servidor', 55, `${createdIds.length} registro(s)`);
       if (runtime.remoteMode && runtime.authClient) {
-        const structureChanged = createdColumnIds.length > 0 || context.board.groups.length !== initialGroupCount;
+        const structureChanged = optionsChanged || createdColumnIds.length > 0 || context.board.groups.length !== initialGroupCount;
         if (structureChanged) await syncRemoteData();
         else await persistRemoteItemsSoon(context, createdIds);
       }
@@ -15414,6 +16565,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       'delete-item': 'delete', 'bulk-delete': 'delete', 'delete-work': 'delete', 'confirm-delete-work': 'delete', 'confirm-delete-items': 'delete', 'confirm-delete-group': 'delete',
       'add-group': 'configure', 'add-column': 'configure', 'group-menu': 'configure', 'edit-group': 'configure', 'duplicate-group': 'configure', 'delete-group': 'configure',
       'board-settings': 'configure', 'board-config': 'configure', 'edit-column': 'configure', 'edit-status-colors': 'configure', 'move-column': 'configure', 'delete-column': 'configure', 'confirm-delete-column': 'configure', automations: 'configure', 'automation-new': 'configure', 'automation-edit': 'configure', 'automation-toggle': 'configure', 'automation-delete': 'configure', 'automation-confirm-delete': 'configure', 'automation-templates': 'configure', 'automation-use-template': 'configure', 'automation-run': 'configure', 'automation-history': 'configure',
+      'dashboard-add-section': 'configure', 'dashboard-edit-section': 'configure', 'dashboard-remove-section': 'configure', 'dashboard-confirm-remove-section': 'configure', 'dashboard-move-section': 'configure', 'dashboard-add-widget': 'configure', 'dashboard-add-note': 'configure', 'dashboard-edit-widget': 'configure', 'dashboard-move-widget': 'configure', 'dashboard-remove-widget': 'configure',
     };
     if (protectedActions[action] && !requirePermission(protectedActions[action], context, 'executar esta ação')) return;
     if (protectedActions[action] && !await confirmServerConnection()) return;
@@ -15463,7 +16615,20 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       'location-sort-clear': () => { runtime.locationSort = null; closeOverlay(); render(); },
       'open-location-map': () => openLocationMap(target.dataset.itemId, target.dataset.columnId),
       'dashboard-config': openDashboardBuilder,
+      'dashboard-add-section': () => openDashboardSectionEditor(),
+      'dashboard-edit-section': () => openDashboardSectionEditor(target.dataset.sectionId),
+      'dashboard-remove-section': () => removeDashboardSection(target.dataset.sectionId),
+      'dashboard-confirm-remove-section': () => confirmRemoveDashboardSection(target.dataset.sectionId),
+      'dashboard-move-section': () => moveDashboardEntry(target.dataset.sectionId, '', target.dataset.direction),
+      'dashboard-add-widget': () => openDashboardWidgetEditor(target.dataset.sectionId),
+      'dashboard-add-note': () => openDashboardWidgetEditor(target.dataset.sectionId, '', 'note'),
+      'dashboard-edit-widget': () => {
+        const section = dashboardSections(context.board).find((entry) => (entry.widgets || []).some((widget) => widget.id === target.dataset.widgetId));
+        if (section) openDashboardWidgetEditor(section.id, target.dataset.widgetId);
+      },
+      'dashboard-move-widget': () => moveDashboardEntry('', target.dataset.widgetId, target.dataset.direction),
       'dashboard-remove-widget': () => removeDashboardWidget(target.dataset.widgetId),
+      'dashboard-open-item': () => openDashboardItem(target.dataset.itemId),
       'calendar-prev': () => setCalendarMonth(-1),
       'calendar-next': () => setCalendarMonth(1),
       'calendar-today': () => setCalendarMonth(0, true),
@@ -15756,6 +16921,18 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   async function handleChange(event) {
     if (event.target.matches('[data-location-field]')) refreshLocationPreview(event.target);
     const target = event.target;
+    if (target.matches('[data-dashboard-item-id]')) {
+      runtime.dashboardDraftItemIds = runtime.dashboardDraftItemIds || new Set();
+      if (target.checked) runtime.dashboardDraftItemIds.add(target.dataset.dashboardItemId);
+      else runtime.dashboardDraftItemIds.delete(target.dataset.dashboardItemId);
+      const count = document.getElementById('atlas-v2-dashboard-item-count');
+      if (count) count.textContent = `${runtime.dashboardDraftItemIds.size} selecionado(s)`;
+      return;
+    }
+    if (target.closest('#atlas-v2-dashboard-widget-form') && ['type', 'scope'].includes(target.name)) {
+      updateDashboardWidgetFields(target.form);
+      return;
+    }
     // Upload de nova versao vem do painel de historico do visualizador, e nao
     // de uma celula do quadro - por isso e tratado antes de tudo.
     if (target.dataset?.action === 'viewer-add-version') {
@@ -15915,6 +17092,11 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
 
   function handleInput(event) {
     const target = event.target;
+    if (target.id === 'atlas-v2-dashboard-item-search') {
+      const context = findBoard();
+      if (context) refreshDashboardItemPicker(context.board);
+      return;
+    }
     if (target.matches('#atlas-v2-chat-form textarea[name="mensagem"]')) {
       renderChatMentionSuggestions(target);
     } else if (target.id === 'atlas-v2-nav-search') {
@@ -16090,6 +17272,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     if (form.id === 'atlas-v2-bulk-edit-form') submitBulkEdit(form);
     if (form.id === 'atlas-v2-cross-board-move-form') { void submitCrossBoardMove(form); }
     if (form.id === 'atlas-v2-dashboard-widget-form') submitDashboardWidget(form);
+    if (form.id === 'atlas-v2-dashboard-section-form') submitDashboardSection(form);
     if (form.id === 'atlas-v2-rename-work-form') submitRenameWork(form);
     if (form.id === 'atlas-v2-version-label-form') { void submitVersionLabel(form); }
     if (form.id === 'atlas-v2-chat-form') { void submitItemChat(form); }
@@ -16224,6 +17407,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
       runtime.drag = { type: 'item', id: itemElement.dataset.itemId };
       itemElement.classList.add('is-dragging');
       event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', itemElement.dataset.itemId);
       return;
     }
     if (columnElement?.tagName === 'TH') {
@@ -16240,18 +17424,54 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
     }
   }
 
+  function clearItemDropIndicators() {
+    runtime.itemDropIndicator?.row.classList.remove('is-drop-before', 'is-drop-after');
+    runtime.itemDropIndicator = null;
+  }
+
   function handleDragOver(event) {
+    if (runtime.drag?.type === 'item') {
+      const row = event.target.closest('.atlas-v2-item-row[data-item-id]');
+      const context = findBoard();
+      const source = context && findItem(context.board, runtime.drag.id);
+      const target = row && context && findItem(context.board, row.dataset.itemId);
+      if (source && target && source.item.id !== target.item.id && source.collection === target.collection) {
+        event.preventDefault();
+        const side = event.clientY < row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2
+          ? 'is-drop-before' : 'is-drop-after';
+        if (runtime.itemDropIndicator?.row !== row || runtime.itemDropIndicator.side !== side) {
+          clearItemDropIndicators();
+          row.classList.add(side);
+          runtime.itemDropIndicator = { row, side };
+        }
+        return;
+      }
+      clearItemDropIndicators();
+    }
     if (event.target.closest('[data-drop-group], .atlas-v2-group, [data-column-id]')) event.preventDefault();
   }
 
   function handleDrop(event) {
     event.preventDefault();
+    clearItemDropIndicators();
     const context = findBoard();
     if (!context || !runtime.drag) return;
     if (runtime.drag.type === 'item') {
       const dropTarget = event.target.closest('[data-drop-group], .atlas-v2-group');
       const groupId = dropTarget?.dataset.dropGroup || dropTarget?.dataset.groupId;
-      if (groupId) moveItems([runtime.drag.id], groupId);
+      const row = event.target.closest('.atlas-v2-item-row[data-item-id]');
+      const source = findItem(context.board, runtime.drag.id);
+      const target = row && findItem(context.board, row.dataset.itemId);
+      if (source && target && source.item.id !== target.item.id && source.collection === target.collection) {
+        const after = event.clientY >= row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2;
+        void reorderItemWithinBoard(source.item.id, target.item.id, after);
+      } else if (source && target && source.group.id === target.group.id && source.collection !== target.collection) {
+        toast('Solte o registro sobre outro do mesmo nível para mudar a posição.', true);
+      } else if (groupId && source?.group.id !== groupId) {
+        void moveItems([runtime.drag.id], groupId);
+      } else if (source && !target && !source.parent && groupId === source.group.id) {
+        void reorderItemWithinBoard(source.item.id, null);
+      }
     } else if (runtime.drag.type === 'group') {
       const target = event.target.closest('.atlas-v2-group');
       const from = context.board.groups.findIndex((entry) => entry.id === runtime.drag.id);
@@ -16279,6 +17499,7 @@ window.__ATLAS_VERSION__ = '2.5.7 OFICIAL';
   }
 
   function handleDragEnd() {
+    clearItemDropIndicators();
     document.querySelectorAll('.is-dragging').forEach((entry) => entry.classList.remove('is-dragging'));
     runtime.drag = null;
   }

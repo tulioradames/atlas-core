@@ -67,10 +67,11 @@ const deepClone = (valor) => JSON.parse(JSON.stringify(valor));
 // problema nao aparecia - mas e a mesma armadilha, a um passo de distancia.
 // ---------------------------------------------------------------------------
 {
-  const trecho = app.match(/rows\.atlas_v2_columns\.push\(\{([\s\S]*?)\}\)\);/);
+  assert(app.includes('rows.atlas_v2_columns.push(remoteColumnRow(boardEntry,columnEntry,columnOrder))'));
+  const trecho = app.match(/function remoteColumnRow\([^)]*\) \{[\s\S]*?\n  \}/);
   assert(trecho, 'Nao achei a montagem da linha de atlas_v2_columns em remoteRows().');
   // eslint-disable-next-line no-new-func
-  const montar = new Function('columnEntry', 'boardEntry', 'columnOrder', 'deepClone', `return {${trecho[1]}};`);
+  const montar = new Function('columnEntry', 'boardEntry', 'columnOrder', 'deepClone', `${trecho[0]}\nreturn remoteColumnRow(boardEntry,columnEntry,columnOrder);`);
 
   const columnEntry = {
     id: 'c1', name: 'Status', type: 'status',

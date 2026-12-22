@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/portfolio-banner.svg" alt="Atlas Core — Gestão operacional, automação e redes" width="100%"></p>
 
-![Versão](https://img.shields.io/badge/versão-2.5.7-7c3aed)
+![Versão](https://img.shields.io/badge/versão-2.6.0-7c3aed)
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
@@ -40,12 +40,46 @@ flowchart LR
 
 ## Documentação técnica e histórico de versões
 
+## Novidades da V2.6.0
+
+Painéis com setores, cartões de observação, indicadores por seleção e subelementos. Íris local com histórico privado, conversa livre, análises e prévia de ações. Importação de planilhas com preservação de status.
+
+Importação de pastas por setor: prévia, criação e atualização de registros, imagens, documentos e textos.
+
 ## Novidades da V2.5.7
 
 - Correções da revisão de dezembro/2026.
 
 Em instalações existentes, aplique `server/atlas-api/sql/011_correcoes_revisao_2026_12.sql`
 (último passo da ordem em [Configuração](#configuração)).
+
+## Novidades da V2.5.6.8
+
+- a exclusão de usuários transfere formulários vinculados ao Root e remove conta e perfil na mesma transação, inclusive perfis sem conta correspondente.
+
+## Novidades da V2.5.6.7
+
+- registros e subitens podem ser arrastados pela alça para trocar de posição no mesmo nível e setor; o Atlas confirma a ordem no servidor antes de atualizar a interface.
+
+## Novidades da V2.5.6.6
+
+- imagens enviadas nas colunas de imagem são preservadas na resolução, no formato e nos bytes originais; não há mais redução para 1400 pixels nem recompressão no navegador.
+
+## Novidades da V2.5.6.5
+
+- o botão Novo elemento permanece visível enquanto a lista de registros do formulário é percorrida.
+
+## Novidades da V2.5.6.4
+
+- formulários públicos exibem o nome e os valores atuais das perguntas publicadas do registro selecionado;
+- localizações mostram o mapa e imagens mostram miniaturas ampliáveis, inclusive anexos locais antigos;
+- o serviço de formulários recebe a permissão de leitura necessária, mantendo o acesso restrito ao link, registro e coluna publicada.
+
+## Novidades da V2.5.6.3
+
+- seleção do registro e campos do formulário lado a lado no computador, com navegação simplificada no celular;
+- valores atuais das perguntas publicadas aparecem para quem possui o link ao selecionar o registro;
+- consulta limitada ao setor e aos campos publicados, sem expor arquivos ou colunas ocultas.
 
 ## Novidades da V2.5.6.2
 
@@ -114,7 +148,7 @@ de persistencia; a confirmacao antes da insercao local cobre a criacao direta.
 - lista vertical de obras, filtros por coluna e configuração dedicada de quadro.
 - armazenamento central no servidor, sem escolher provedor por quadro;
 - presença de usuários e conversas privadas com anexos protegidos;
-- assistente de ajuda com Groq, consentimento e limites de uso;
+- Íris com processamento local, histórico privado, conversa livre e confirmação de ações;
 - localização com mapa, identidade visual renovada e abertos recentemente;
 - cliente da API com suporte a RPC single/maybeSingle, sem registros duplicados.
 
@@ -169,6 +203,10 @@ sessão, SMTP e chaves de assinatura ficam exclusivamente no servidor.
       `supabase/ATLAS_V2_5_6_2_FORMULARIOS_ELEMENTOS.sql`.
    6. Correções da revisão de dezembro/2026:
       `server/atlas-api/sql/011_correcoes_revisao_2026_12.sql`.
+   7. Formulários: aplique `supabase/ATLAS_V2_5_6_2_FORMULARIOS_VALORES_ATUAIS.sql` e `supabase/ATLAS_V2_5_6_4_FORMULARIOS_PREVIAS.sql`.
+   8. Em `server/atlas-api/sql/`, aplique `011_exclusao_usuario_formularios.sql`, `012_iris_memory.sql` e `013_iris_history.sql`, nessa ordem.
+
+A Íris usa dois serviços privados na rede da API: `atlas-semantic:8080` (classificação em `server/atlas-ia`) e `iris-chat:8080` (servidor llama.cpp com API de chat compatível e streaming). Não exponha essas portas publicamente. Os pesos dos modelos não estão incluídos.
 2. Crie um usuário PostgreSQL exclusivo para a API e conceda a ele o papel
    `atlas_app_user` e acesso às tabelas internas da API.
 3. Configure os serviços por variáveis de ambiente fora do repositório.

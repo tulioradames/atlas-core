@@ -1,8 +1,43 @@
 #atlas-help{position:fixed;z-index:180;right:16px;top:64px;bottom:42px;width:min(420px,calc(100vw - 32px));display:flex;flex-direction:column;background:var(--v2-surface);color:var(--v2-text);border:1px solid var(--v2-line);border-radius:8px;box-shadow:var(--v2-shadow);font:14px 'Segoe UI',Arial,sans-serif}
 #atlas-help[hidden]{display:none}
+#atlas-help [hidden]{display:none}
+#atlas-help header strong{margin-right:auto}
+#atlas-help header{gap:6px}
+#atlas-help header [aria-pressed=true]{color:var(--v2-atlas);border-color:currentColor}
+.atlas-help-archive{flex:1;min-height:0;overflow:auto;padding:12px 16px;overflow-wrap:anywhere}
+.atlas-help-archive>div:first-child{position:sticky;top:0;display:flex;gap:6px;background:var(--v2-surface);padding-bottom:10px}
+.atlas-help-archive article{padding:12px 0;border-bottom:1px solid var(--v2-line)}
+.atlas-help-archive strong{display:block;margin-top:6px}
+.atlas-help-archive small{color:var(--v2-muted)}
+.atlas-help-archive p{white-space:pre-wrap;line-height:1.5;margin:6px 0}
+#atlas-help .atlas-help-archive>button{width:100%;font-size:14px;margin-top:8px}
+#atlas-help footer{flex-wrap:wrap;gap:4px}
+#atlas-help select{background:var(--v2-surface);color:var(--v2-text);border:1px solid var(--v2-line);font-size:12px;padding:6px}
+#atlas-help label[for=atlas-help-question]{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#atlas-help-toggle.atlas-v2-icon-button {
+  position:relative;
+  color:var(--v2-atlas);
+  border-color:color-mix(in srgb,var(--v2-atlas) 42%,var(--v2-line));
+  background:color-mix(in srgb,var(--v2-atlas) 9%,var(--v2-surface));
+}
+#atlas-help-toggle.atlas-v2-icon-button:is(:hover,[aria-expanded="true"]) {
+  background:color-mix(in srgb,var(--v2-atlas) 19%,var(--v2-surface));
+  border-color:var(--v2-atlas);
+}
+#atlas-help-toggle svg { width:21px;height:21px;transform:translate(-1px,-2px) }
+#atlas-help-toggle > span {
+  position:absolute;bottom:0;right:0;padding:0 2px;border-radius:3px;
+  color:var(--v2-surface);background:var(--v2-atlas);
+  font:800 9px/11px 'Segoe UI',sans-serif;
+}
+#atlas-help header strong {display:flex;align-items:center;gap:8px;font-size:17px}
+#atlas-help header strong svg {width:24px;height:24px;color:var(--v2-atlas)}
+#atlas-help header small {font-size:12px;font-weight:500;color:var(--v2-muted)}
 #atlas-help header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid var(--v2-line)}
 #atlas-help button{width:36px;height:36px;flex:none;border:1px solid var(--v2-line);border-radius:4px;background:var(--v2-surface);color:var(--v2-text);font-size:23px;cursor:pointer}
 #atlas-help button:disabled{opacity:.5}
+#atlas-help .atlas-help-answer button{width:auto;padding:0 12px;margin:10px 6px 0 0;font-size:14px}
+#atlas-help .atlas-help-answer button:first-of-type{background:var(--v2-atlas);color:var(--v2-bg)}
 .atlas-help-messages{flex:1;min-height:0;overflow:auto;padding:16px;overflow-wrap:anywhere}
 .atlas-help-messages p{margin:0;white-space:pre-wrap;line-height:1.6}
 .atlas-help-answer{padding:12px 0;border-bottom:1px solid var(--v2-line)}

@@ -1,0 +1,46 @@
+{
+  "help": {
+    "inicio":["Primeiro acesso ao Atlas, como começar e entrar no sistema"],
+    "interface":["Menu inicial, barra lateral e tema claro ou escuro"],
+    "quadros":["Criar um setor ou grupo no quadro","Adicionar itens, registros, colunas e subelementos"],
+    "hierarquia":["Unificar registros iguais usando Nome POP para os subitens","Agrupar linhas repetidas em elementos e subelementos"],
+    "painel":["Como montar um painel de indicadores com médias, gráficos e setores","Configurar dashboard e contar somente subelementos"],
+    "formularios":["Compartilhar formulário por link público para preencher elementos"],
+    "conclusao":["Status de item concluído e finalização"],
+    "aprovacao":["Como aprovar uma etapa"],
+    "visualizacoes":["Abrir visualização Kanban, Gantt, calendário ou tabela"],
+    "busca":["Pesquisar e filtrar elementos por coluna"],
+    "imagens":["Anexar imagens e arquivos, baixar versões de documentos"],
+    "automacoes":["Criar automação para executar ações automaticamente"],
+    "prazo":["Prazo de vencimento atrasado e notificações de SLA"],
+    "permissoes":["Compartilhar acesso e configurar permissões dos usuários"],
+    "importacao":["Como importar uma planilha Excel ou CSV","Carregar arquivo KMZ ou KML no quadro"],
+    "realtime":["Falha na sincronização e conexão com servidor"],
+    "atalhos":["Atalhos de teclado"],
+    "senha":["Esqueci minha senha e preciso recuperar o acesso"],
+    "problemas":["Resolver problemas de funcionamento do sistema"]
+  },
+  "goal": {
+    "dashboard":["Monte um dashboard de obras atrasadas por setor","Quero um painel para acompanhar a situação dos projetos","Faça um gráfico comparativo das equipes","Preciso visualizar os resultados em indicadores","Gere uma visão gráfica dos dados do quadro","Quero ver num gráfico onde estão os atrasos"],
+    "operation":["Analise as informações deste quadro","Me diga quantas obras estão em atraso","Faça um resumo dos registros e dos problemas","Mostre os gargalos da operação"],
+    "help":["Como faço para configurar o painel?","Onde encontro esta opção no sistema?","Explique como criar um gráfico","Tenho uma dúvida sobre o Atlas","Abra a tela do painel"]
+  },
+  "condition": {
+    "late":["obras atrasadas","itens vencidos","o prazo passou sem finalizar","entregas fora do prazo","serviços em atraso","acumulado de atrasos por equipe"],
+    "completed":["projetos finalizados","obras concluídas","tarefas encerradas"],
+    "pending":["atividades em aberto","obras pendentes","trabalhos não concluídos"],
+    "warning":["prazos a vencer","vencimentos próximos","o que está perto de vencer"],
+    "all":["todas as obras","quantidade total de tarefas","distribuição geral de projetos"]
+  },
+  "dimension": {
+    "sector":["separado por setor","quebrado por equipe","comparar grupos","cada setor","onde estão os atrasos"],
+    "status":["por situação","distribuição dos status","por estado da tarefa"],
+    "none":["total geral sem separar","indicador único"]
+  },
+  "headers": {
+    "name":["Nome do registro","Título do elemento"],
+    "status":["Situação atual","Estado da tarefa","Status"],
+    "group":["Setor","Nome do grupo"],
+    "parent":["Registro pai","Elemento principal"]
+  }
+}

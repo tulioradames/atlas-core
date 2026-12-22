@@ -7,7 +7,7 @@ const { createAuth } = require('./auth.cjs');
 const { createDataApi } = require('./data.cjs');
 const { createStorage } = require('./storage.cjs');
 const { createSocial } = require('./social.cjs');
-const { createHelp } = require('./help.cjs');
+const { createHelp } = require('./atlas-local.cjs');
 const { setSecurityHeaders, sendJson, readJson, publicError } = require('./security.cjs');
 
 function createAtlasServer(options = {}) {

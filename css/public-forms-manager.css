@@ -20,6 +20,7 @@
 .atlas-form-mode-options span { display: grid; gap: 3px; }
 .atlas-form-mode-options small { color: var(--v2-muted); }
 .atlas-form-mode-options label:has(input:checked) { border-color: var(--v2-cyan,var(--v2-blue)); background: color-mix(in srgb,var(--v2-cyan,var(--v2-blue)) 8%,var(--v2-surface)); }
+.atlas-form-access-note { margin: -2px 0 4px; padding: 9px 12px; border-left: 2px solid var(--v2-cyan,var(--v2-blue)); color: var(--v2-muted); font-size: 13px; }
 .atlas-forms-add, .atlas-forms-link { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .atlas-forms-add select, .atlas-forms-link input { flex: 1; min-width: 0; padding: 10px; font: inherit; color: var(--v2-text); background: var(--v2-surface); border: 1px solid var(--v2-line); }
 .atlas-forms-preview > p { white-space: pre-line; color: var(--v2-muted); }
@@ -55,5 +56,10 @@
 .atlas-forms-preview .form-target-option span { display: grid; }
 .atlas-forms-preview .form-target-option small { color: var(--v2-muted); }
 .atlas-forms-preview .form-target-depth-1 { margin-left: 18px; }
+.atlas-forms-preview .form-workspace { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
+.atlas-forms-preview .form-workspace > .form-step { min-width: 0; margin: 0; }
+.atlas-forms-preview .form-data-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.atlas-forms-preview .form-back-to-records { display: none; }
+.atlas-forms-preview .form-current { display: block; padding: 6px 9px; border-left: 2px solid var(--v2-cyan,var(--v2-blue)); background: var(--v2-bg); }
 @media(max-width:900px) { .atlas-form-mode-options { grid-template-columns: 1fr; } }
 @media(max-width:600px) { .atlas-form-list-row { flex-direction: column; align-items: stretch; } .atlas-form-row-actions { justify-content: flex-start; } .atlas-form-question-row header { align-items: flex-start; } .atlas-forms-preview .form-period, .atlas-forms-preview .form-action-grid, .atlas-forms-preview .form-board-line { grid-template-columns: 1fr; } .atlas-forms-preview .form-board-add { border-left: 0; border-top: 1px solid var(--v2-line); padding-left: 36px; } }

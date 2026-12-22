@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../js/help-assistant.js'), 'utf8');
 assert(source.includes('/atlas-api/v1/help/ask'));
-assert(source.includes('consent: true'));
+assert(source.includes("consent: 'local'"));
 assert(source.includes('p.textContent = text'));
 assert(!source.includes('api.groq.com'));
 assert(!source.includes('localStorage'));

@@ -114,6 +114,7 @@ function createFormsServer(options = {}) {
   const imageRoot = path.join(filesRoot, 'atlas-form-images');
   const trustedProxies = addressSettings(options, options.logger || console);
   const maxCounters = Number(options.maxCounters) > 0 ? Number(options.maxCounters) : 10000;
+  const operationalRoot = path.resolve(options.operationalRoot || process.env.ATLAS_FORMS_OPERATIONAL_FILES_ROOT || '/dados/arquivos');
   const root = options.root || path.resolve(__dirname, '..');
   const counters = new Map();
   let active = 0;
@@ -164,6 +165,20 @@ function createFormsServer(options = {}) {
       for (const storagePath of paths) await fs.rm(imageLocation(storagePath), { force: true });
     },
   };
+  const operationalStorage = options.operationalStorage || {
+    async download(fileId) {
+      if (!/^[A-Za-z0-9_-]{6,128}$/.test(fileId)) { const error = new Error('Imagem nao encontrada.'); error.status = 404; throw error; }
+      const file = path.join(operationalRoot, 'blobs', fileId.slice(0, 2), fileId);
+      try {
+        const details = await fs.stat(file);
+        if (!details.isFile() || details.size > 20 * 1024 * 1024) { const error = new Error('Previa indisponivel.'); error.status = 413; throw error; }
+        return await fs.readFile(file);
+      } catch (failure) {
+        if (failure.status) throw failure;
+        const error = new Error('Imagem nao encontrada.'); error.status = failure.code === 'ENOENT' ? 404 : 503; throw error;
+      }
+    },
+  };
   if (!options.rpc && (!databaseUrl || !publicOrigin)) throw new Error('Configure o PostgreSQL e a origem publica somente no servidor.');
 
   function headers(res) {
@@ -172,7 +187,7 @@ function createFormsServer(options = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-src https://maps.google.com https://www.google.com; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'");
   }
   function json(res, status, result) {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -264,7 +279,7 @@ function createFormsServer(options = {}) {
     headers(res);
     try {
       const url = new URL(req.url, 'http://localhost');
-      if (req.method === 'GET' && url.pathname === '/formularios/saude') return json(res, 200, { success: true, service: 'atlas-formularios', version: '2.5.7', images: true });
+      if (req.method === 'GET' && url.pathname === '/formularios/saude') return json(res, 200, { success: true, service: 'atlas-formularios', version: '2.6.0', images: true });
       const imageToken = url.pathname.match(/^\/formularios\/imagens\/([a-f0-9]{64})$/)?.[1];
       if (req.method === 'GET' && imageToken) {
         if (!rate(req, 'image', 240, 60000)) return json(res, 429, { error: 'Muitas tentativas. Aguarde um minuto.' });
@@ -287,12 +302,37 @@ function createFormsServer(options = {}) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(await fs.readFile(path.join(root, 'public-forms/index.html')));
       }
-      const token = url.pathname.match(/^\/formularios\/api\/([a-f0-9]{64})$/)?.[1];
+      const recordImage = url.pathname.match(/^\/formularios\/api\/([a-f0-9]{64})\/registros\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/imagens\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/);
+      if (recordImage) {
+        if (req.method !== 'GET') return json(res, 404, { error: 'Endereco nao encontrado.' });
+        if (!rate(req, 'record-image', 120, 60000)) return json(res, 429, { error: 'Muitas tentativas. Aguarde um minuto.' });
+        if (active >= 12) return json(res, 503, { error: 'O servidor esta ocupado. Tente novamente em instantes.' });
+        active += 1;
+        try {
+          const metadata = await rpc('atlas_v2_public_form_item_image', {
+            p_token: recordImage[1], p_item_id: recordImage[2], p_attachment_id: recordImage[3],
+          });
+          if (!metadata || !['form', 'operational'].includes(metadata.source)) return json(res, 404, { error: 'Imagem nao encontrada.' });
+          const bytes = metadata.source === 'form'
+            ? await storage.download(metadata.storagePath)
+            : await operationalStorage.download(metadata.fileId);
+          const mime = imageType(bytes);
+          if (!mime) return json(res, 404, { error: 'Imagem nao encontrada.' });
+          res.setHeader('Content-Type', mime);
+          res.setHeader('Content-Length', bytes.length);
+          res.setHeader('Content-Disposition', `inline; filename="${String(metadata.name || 'imagem').replace(/["\\\r\n]/g, '_')}"`);
+          res.writeHead(200); return res.end(bytes);
+        } finally { active -= 1; }
+      }
+      const record = url.pathname.match(/^\/formularios\/api\/([a-f0-9]{64})\/registros\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/);
+      const token = record?.[1] || url.pathname.match(/^\/formularios\/api\/([a-f0-9]{64})$/)?.[1];
+      if (record && req.method !== 'GET') return json(res, 404, { error: 'Endereco nao encontrado.' });
       if (!token || !['GET', 'POST'].includes(req.method)) return json(res, 404, { error: 'Endereco nao encontrado.' });
       if (!rate(req, 'read', 180, 60000)) return json(res, 429, { error: 'Muitas tentativas. Aguarde um minuto.' });
       if (active >= 12) return json(res, 503, { error: 'O servidor esta ocupado. Tente novamente em instantes.' });
       active += 1;
       try {
+        if (record) return json(res, 200, await rpc('atlas_v2_public_form_item_values', { p_token: token, p_item_id: record[2] }));
         if (req.method === 'GET') return json(res, 200, await rpc('atlas_v2_public_form_definition', { p_token: token }));
         if (publicOrigin && req.headers.origin && req.headers.origin !== publicOrigin) return json(res, 403, { error: 'Abra o link do formulario para enviar a resposta.' });
         const submissionType = String(req.headers['content-type'] || '');
@@ -348,6 +388,6 @@ function createFormsServer(options = {}) {
 module.exports = { createFormsServer, imageType, clientAddress, addressSettings, MAX_IMAGE_BYTES, MAX_REQUEST_BYTES, MAX_IMAGES };
 if (require.main === module) {
   const server = createFormsServer();
-  server.listen(Number(process.env.ATLAS_FORMS_PORT || 8788), '0.0.0.0', () => console.log('atlas-formularios 2.5.7 pronto'));
+  server.listen(Number(process.env.ATLAS_FORMS_PORT || 8788), '0.0.0.0', () => console.log('atlas-formularios 2.6.0 pronto'));
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(() => Promise.resolve(server.atlasClose?.()).finally(() => process.exit(0))); setTimeout(() => process.exit(1), 10000).unref(); });
 }

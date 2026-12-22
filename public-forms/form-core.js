@@ -31,7 +31,7 @@
       }
       return `<div class="form-board-line"><label class="form-board-row"><input type="radio" name="__action__" value="edit_element" data-target="${id}" data-summary="Editar elemento: ${name}"><span class="form-board-name">${name}</span><span class="form-board-operation">Editar</span></label><label class="form-board-add"><input type="radio" name="__action__" value="create_subitem" data-parent="${id}" data-summary="Novo subelemento de ${name}"><span>+ Subelemento</span></label></div>`;
     }).join('');
-    return `<fieldset class="form-board form-step"><legend><span class="form-step-number">1</span> Escolha o registro</legend><div class="form-board-heading"><strong>Registros do setor</strong></div><div class="form-board-columns"><span>REGISTRO</span><span>AÇÃO</span></div><label class="form-board-row form-board-new"><input type="radio" name="__action__" value="create_element" data-summary="Novo elemento" checked><span class="form-board-name">+ Novo elemento</span><span class="form-board-operation">Criar</span></label>${records}</fieldset><section class="form-step form-data-step"><h2><span class="form-step-number">2</span> Preencha os dados</h2><p class="form-selection-summary" aria-live="polite"></p><div data-record-action="create_element"><label class="form-question"><span>${escape(definition.nameLabel || 'Nome do elemento')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-record-action="edit_element" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div><div data-record-action="create_subitem" hidden><input type="hidden" name="__parent__" disabled><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off" disabled></label></div><div data-record-action="edit_subitem" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div>`;
+    return `<div class="form-workspace"><fieldset class="form-board form-step"><legend><span class="form-step-number">1</span> Escolha o registro</legend><div class="form-board-heading"><strong>Registros do setor</strong></div><div class="form-board-columns"><span>REGISTRO</span><span>AÇÃO</span></div><label class="form-board-row form-board-new"><input type="radio" name="__action__" value="create_element" data-summary="Novo elemento" checked><span class="form-board-name">+ Novo elemento</span><span class="form-board-operation">Criar</span></label>${records}</fieldset><section class="form-step form-data-step"><header class="form-data-heading"><h2><span class="form-step-number">2</span> Preencha os dados</h2><button type="button" class="form-back-to-records">Alterar registro</button></header><p class="form-selection-summary" aria-live="polite"></p><div data-record-action="create_element"><label class="form-question"><span>${escape(definition.nameLabel || 'Nome do elemento')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-record-action="edit_element" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div><div data-record-action="create_subitem" hidden><input type="hidden" name="__parent__" disabled><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off" disabled></label></div><div data-record-action="edit_subitem" hidden><input type="hidden" name="__target__" disabled><label class="form-question"><span>Novo nome (opcional)</span><input name="__name_edit__" maxlength="160" disabled></label></div>`;
   }
   function markup(definition) {
     const existing = definition.submissionMode === 'existing';
@@ -46,19 +46,108 @@
       : subitems
       ? `<fieldset class="form-targets form-action"><legend>O que deseja fazer?</legend><label class="form-target-option"><input type="radio" name="__action__" value="create" checked><span><strong>Criar subelemento</strong></span></label><label class="form-target-option"><input type="radio" name="__action__" value="edit" ${children.length ? '' : 'disabled'}><span><strong>Editar subelemento existente</strong></span></label></fieldset><div data-subitem-action="create"><label class="form-question"><span>Elemento principal <b aria-hidden="true">*</b></span><select name="__parent__" required>${options(elements, 'Selecionar elemento')}</select></label><label class="form-question"><span>Nome do subelemento <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label></div><div data-subitem-action="edit" hidden><label class="form-question"><span>Subelemento <b aria-hidden="true">*</b></span><select name="__target__" required disabled>${options(children, 'Selecionar subelemento')}</select></label><label class="form-question"><span>Nome do subelemento</span><input name="__name_edit__" maxlength="160" disabled></label></div>`
       : existing
-      ? `<fieldset class="form-targets"><legend>Escolha o elemento ou subelemento <b aria-hidden="true">*</b></legend>${(definition.targets || []).map((target) => {
+      ? `<div class="form-workspace"><fieldset class="form-targets form-step"><legend>Escolha o elemento ou subelemento <b aria-hidden="true">*</b></legend>${(definition.targets || []).map((target) => {
         const depth = Math.min(Math.max(Number(target.depth) || 0, 0), 5);
         return `<label class="form-target-option form-target-depth-${depth}"><input type="radio" name="__target__" value="${escape(target.id)}" required><span><small>${target.parentId ? 'Subelemento' : 'Elemento'}</small><strong>${escape(target.name)}</strong></span></label>`;
-      }).join('')}</fieldset>`
+      }).join('')}</fieldset><section class="form-step form-data-step"><header class="form-data-heading"><h2>Preencha os dados</h2><button type="button" class="form-back-to-records">Alterar registro</button></header>`
       : `<label class="form-question"><span>${escape(definition.nameLabel || 'Nome do registro')} <b aria-hidden="true">*</b></span><input name="__name__" required maxlength="160" autocomplete="off"></label>`;
     const help = (field) => (field.help ? `<small id="question-${escape(field.columnId)}-help">${escape(field.help)}</small>` : '');
     const questions = (definition.fields || []).map((field) => {
       // Periodo tem dois campos: um <label for> apontando para um id que nao
       // existia deixava a pergunta sem nome acessivel. Agora e um fieldset.
-      if (field.type === 'period') return `<fieldset class="form-question form-period-question"><legend>${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</legend>${control(field)}${help(field)}</fieldset>`;
-      return `<div class="form-question ${field.type === 'checkbox' ? 'form-checkbox' : ''}">${field.type === 'checkbox' ? `${control(field)}<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' *' : ''}</label>` : `<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</label>${control(field)}`}${help(field)}</div>`;
+      if (field.type === 'period') return `<fieldset class="form-question form-period-question"><legend>${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</legend>${control(field)}${help(field)}<div class="form-current" data-current-for="${escape(field.columnId)}" hidden></div></fieldset>`;
+      return `<div class="form-question ${field.type === 'checkbox' ? 'form-checkbox' : ''}">${field.type === 'checkbox' ? `${control(field)}<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' *' : ''}</label>` : `<label for="question-${escape(field.columnId)}">${escape(field.label)}${field.required ? ' <b aria-hidden="true">*</b>' : ''}</label>${control(field)}`}${help(field)}<div class="form-current" data-current-for="${escape(field.columnId)}" hidden></div></div>`;
     }).join('');
-    return managed ? `${record}${questions}</section>` : `${record}${questions}`;
+    const status = '<p class="form-current-status" role="status" aria-live="polite" hidden></p>';
+    return managed || existing ? `${record}<div class="form-current-name" hidden></div>${status}${questions}</section></div>` : `${record}${status}${questions}`;
+  }
+  function currentText(field, value, imageCount) {
+    if (field.type === 'image') return imageCount > 0 ? `${imageCount} imagem(ns)` : '';
+    if (value === null || value === undefined || value === '') return '';
+    if (typeof value === 'boolean') return value ? 'Sim' : 'Não';
+    if (Array.isArray(value)) return value.map((entry) => String(entry)).join(', ');
+    if (typeof value === 'object') {
+      if (field.type === 'period') return [value.start, value.end].filter(Boolean).join(' a ');
+      if (field.type === 'location') return [value.lat ?? value.latitude, value.lng ?? value.longitude].filter((entry) => entry !== undefined && entry !== null).join(', ');
+      return String(value.label ?? value.nome ?? JSON.stringify(value));
+    }
+    return String(value);
+  }
+  function coordinates(value) {
+    if (value && typeof value === 'object') {
+      const lat = Number(value.lat ?? value.latitude);
+      const lng = Number(value.lng ?? value.longitude);
+      return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+    }
+    const match = String(value ?? '').trim().match(/^([+-]?\d+(?:\.\d+)?)\s*[,;\s]\s*([+-]?\d+(?:\.\d+)?)$/);
+    if (!match) return null;
+    const lat = Number(match[1]);
+    const lng = Number(match[2]);
+    return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+  }
+  function currentLabel(node, value) {
+    const label = document.createElement('strong');
+    label.textContent = 'No Atlas: ';
+    node.append(label);
+    const text = document.createElement('span');
+    text.textContent = value;
+    node.append(text);
+  }
+  function applyCurrentValues(form, definition, snapshot, token = '', itemId = '') {
+    const values = snapshot?.values || {};
+    const images = snapshot?.images || {};
+    const attachments = snapshot?.imageAttachments || {};
+    const name = form.querySelector('.form-current-name');
+    if (name) {
+      name.replaceChildren();
+      name.hidden = !snapshot?.name;
+      if (snapshot?.name) currentLabel(name, String(snapshot.name));
+    }
+    for (const field of definition.fields || []) {
+      const node = [...form.querySelectorAll('[data-current-for]')].find((entry) => entry.dataset.currentFor === field.columnId);
+      if (!node) continue;
+      const value = currentText(field, values[field.columnId], Number(images[field.columnId] || 0));
+      node.replaceChildren();
+      node.hidden = !value;
+      if (!value) continue;
+      currentLabel(node, value);
+      if (field.type === 'location') {
+        const point = coordinates(values[field.columnId]);
+        if (point) {
+          const map = document.createElement('iframe');
+          map.className = 'form-current-map';
+          map.title = `Mapa de ${point.lat}, ${point.lng}`;
+          map.loading = 'lazy';
+          map.referrerPolicy = 'no-referrer';
+          map.src = `https://maps.google.com/maps?q=${encodeURIComponent(`${point.lat},${point.lng}`)}&z=16&output=embed`;
+          node.append(map);
+          const link = document.createElement('a');
+          link.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${point.lat},${point.lng}`)}`;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = 'Abrir no Google Maps';
+          node.append(link);
+        }
+      }
+      if (field.type === 'image' && /^[a-f0-9]{64}$/.test(token) && /^[a-f0-9-]{36}$/.test(itemId)) {
+        const list = document.createElement('div');
+        list.className = 'form-current-images';
+        for (const attachment of (Array.isArray(attachments[field.columnId]) ? attachments[field.columnId] : []).slice(0, 12)) {
+          if (!/^[a-f0-9-]{36}$/.test(attachment?.id || '')) continue;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'form-image-preview';
+          button.setAttribute('aria-label', `Ampliar ${attachment.name || 'imagem'}`);
+          const image = document.createElement('img');
+          image.src = `/formularios/api/${token}/registros/${itemId}/imagens/${attachment.id}`;
+          image.alt = String(attachment.name || 'Imagem do registro');
+          image.loading = 'lazy';
+          button.append(image);
+          list.append(button);
+        }
+        node.append(list);
+      }
+    }
   }
   function answers(form, definition) {
     const data = new FormData(form);
@@ -146,7 +235,7 @@
     if (totalBytes > MAX_TOTAL_IMAGE_BYTES) throw new Error('As imagens desta resposta ultrapassam o limite total de 24 MB.');
     return selected;
   }
-  const api = { TYPES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES, escape, control, markup, answers, applyAction, images, validateImages };
+  const api = { TYPES, MAX_IMAGES, MAX_IMAGE_BYTES, MAX_TOTAL_IMAGE_BYTES, escape, control, markup, answers, applyAction, applyCurrentValues, images, validateImages };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AtlasFormCore = api;
 }(globalThis));

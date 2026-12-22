@@ -2,10 +2,18 @@
 const assert=require('node:assert/strict');
 const {once}=require('node:events');
 const {randomUUID}=require('node:crypto');
+const fs=require('node:fs/promises');
+const os=require('node:os');
+const path=require('node:path');
 const {createFormsServer,clientAddress,addressSettings}=require('../server-forms/server.cjs');
 (async()=>{
   const calls=[];const token='a'.repeat(64);
-  const server=createFormsServer({publicOrigin:'https://forms.example.test',rpc:async(name,params)=>{calls.push({name,params});if(params.p_token==='b'.repeat(64)){const error=new Error('Formulario encerrado');error.status=404;throw error;}return name.endsWith('definition')?{title:'Formulario',fields:[]}:{success:true,receipt:randomUUID()};}});
+  const imageId=randomUUID();
+  const png=Buffer.from('89504e470d0a1a0a','hex');
+  const operationalRoot=await fs.mkdtemp(path.join(os.tmpdir(),'atlas-form-preview-'));
+  await fs.mkdir(path.join(operationalRoot,'blobs','im'),{recursive:true});
+  await fs.writeFile(path.join(operationalRoot,'blobs','im','imagem-teste'),png);
+  const server=createFormsServer({publicOrigin:'https://forms.example.test',operationalRoot,rpc:async(name,params)=>{calls.push({name,params});if(params.p_token==='b'.repeat(64)){const error=new Error('Formulario encerrado');error.status=404;throw error;}if(name==='atlas_v2_public_form_item_image')return params.p_attachment_id===imageId?{source:'operational',fileId:'imagem-teste',name:'Foto.png'}:null;return name.endsWith('definition')?{title:'Formulario',fields:[]}:name.endsWith('item_values')?{values:{},images:{}}:{success:true,receipt:randomUUID()};}});
   server.listen(0,'127.0.0.1');await once(server,'listening');const base=`http://127.0.0.1:${server.address().port}`;
   let checks=0;
   const check=async(url,init,status)=>{const res=await fetch(base+url,init);assert.equal(res.status,status);assert.equal(res.headers.get('x-content-type-options'),'nosniff');assert.match(res.headers.get('content-security-policy'),/frame-ancestors 'none'/);checks++;return res;};
@@ -17,6 +25,19 @@ const {createFormsServer,clientAddress,addressSettings}=require('../server-forms
     await check('/formularios/assets/server.cjs',{},404);
     await check('/formularios/api/short',{},404);
     await check(`/formularios/api/${token}`,{},200);
+    const itemId=randomUUID();
+    const current=await check(`/formularios/api/${token}/registros/${itemId}`,{},200);
+    assert.deepEqual(await current.json(),{values:{},images:{}});
+    assert.equal(calls.at(-1).name,'atlas_v2_public_form_item_values');
+    assert.equal(calls.at(-1).params.p_item_id,itemId);
+    const preview=await check(`/formularios/api/${token}/registros/${itemId}/imagens/${imageId}`,{},200);
+    assert.equal(preview.headers.get('content-type'),'image/png');
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()),png);
+    await check(`/formularios/api/${token}/registros/${itemId}/imagens/${randomUUID()}`,{},404);
+    await check(`/formularios/api/${token}/registros/${itemId}/imagens/${imageId}`,{method:'POST'},404);
+    await check(`/formularios/api/${token}/registros/${itemId}/imagens/invalid`,{},404);
+    await check(`/formularios/api/${token}/registros/invalid`,{},404);
+    await check(`/formularios/api/${token}/registros/${itemId}`,{method:'POST'},404);
     await check(`/formularios/api/${'b'.repeat(64)}`,{},404);
     await check(`/formularios/api/${token}`,{method:'DELETE'},404);
     await check(`/formularios/api/${token}`,{...post({}),headers:{'content-type':'application/json',origin:'https://attacker.example.test'}},403);
@@ -44,5 +65,5 @@ const {createFormsServer,clientAddress,addressSettings}=require('../server-forms
     assert.equal(clientAddress(req('203.0.113.6',{'x-forwarded-for':'198.51.100.4'}),none),'203.0.113.6');
     assert.equal(warned.length,2);checks++;
     console.log(`PASS public forms HTTP: ${checks} checks`);
-  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await fs.rm(operationalRoot,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

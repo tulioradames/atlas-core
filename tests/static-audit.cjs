@@ -28,6 +28,8 @@ const formImagesMigration = read('supabase/ATLAS_V2_4_6_FORMULARIOS_IMAGENS.sql'
 const formExistingItemsMigration = read('supabase/ATLAS_V2_4_6_FORMULARIOS_REGISTROS_EXISTENTES.sql');
 const formSubitemsMigration = read('supabase/ATLAS_V2_5_4_FORMULARIOS_SUBELEMENTOS.sql');
 const formManagedMigration = read('supabase/ATLAS_V2_5_6_2_FORMULARIOS_ELEMENTOS.sql');
+const formCurrentValuesMigration = read('supabase/ATLAS_V2_5_6_2_FORMULARIOS_VALORES_ATUAIS.sql');
+const formPreviewsMigration = read('supabase/ATLAS_V2_5_6_4_FORMULARIOS_PREVIAS.sql');
 const manual = read('manual.html');
 
 const releaseLabel = (config.match(/V2_VERSION:\s*"([^"]+)"/) || [])[1];
@@ -348,12 +350,15 @@ assert(!completeSchema.includes('atlas_profiles_update_self'), 'Perfil ainda per
 assert(completeSchema.includes('revoke all on function public.atlas_v2_run_automations'), 'Motor interno de automacoes ainda exposto.');
 assert(completeSchema.includes("public.atlas_v2_can_board(a.board_id,'edit')"), 'Automacoes globais sem limite no schema completo.');
 
-[hotfix, migration, completeSchema, adminApproval, formImagesMigration, formExistingItemsMigration, formSubitemsMigration, formManagedMigration].forEach((sql, index) => {
+[hotfix, migration, completeSchema, adminApproval, formImagesMigration, formExistingItemsMigration, formSubitemsMigration, formManagedMigration, formCurrentValuesMigration, formPreviewsMigration].forEach((sql, index) => {
   const dollarQuotes = (sql.match(/\$\$/g) || []).length;
   assert(dollarQuotes % 2 === 0, `Blocos SQL com delimitadores incompletos no arquivo ${index + 1}.`);
   assert(/\bbegin\s*;/i.test(sql), `Transacao inicial ausente no arquivo SQL ${index + 1}.`);
   assert(/\bcommit\s*;/i.test(sql), `Commit ausente no arquivo SQL ${index + 1}.`);
 });
+assert(formPreviewsMigration.includes('to atlas_api,service_role'), 'Servico de formularios sem permissao para ler valores atuais.');
+assert(formPreviewsMigration.includes("q->>'type'='image'"), 'Previa publica sem restricao a coluna de imagem publicada.');
+assert(formPreviewsMigration.includes('a.item_id=i.id'), 'Previa publica sem restricao ao registro selecionado.');
 
 const sqlFiles = fs.readdirSync(path.join(root, 'supabase'))
   .filter((file) => file.toLowerCase().endsWith('.sql'))
@@ -401,6 +406,8 @@ assert(
     'ATLAS_V2_5_0_VISAO_SEM_PODER.sql',
     'ATLAS_V2_5_4_FORMULARIOS_SUBELEMENTOS.sql',
     'ATLAS_V2_5_6_2_FORMULARIOS_ELEMENTOS.sql',
+      'ATLAS_V2_5_6_2_FORMULARIOS_VALORES_ATUAIS.sql',
+      'ATLAS_V2_5_6_4_FORMULARIOS_PREVIAS.sql',
     // Nao e migracao: e o retrato do esquema em producao, e a unica fonte
     // confiavel sobre o estado do banco. Ver supabase/README.md.
     'BASELINE_PRODUCAO.sql',
