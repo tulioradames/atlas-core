@@ -3,7 +3,7 @@ const { memoryStore, resolveMemory, grouping, recall } = require('./iris-memory.
 const { readJson, sendJson } = require('./security.cjs');
 const docs = require('./help-docs.json');
 const {chat} = require('./iris-chat.cjs');
-const {createGroq} = require('./iris-groq.cjs');
+const {createGroq,bindings} = require('./iris-groq.cjs');
 const normalize = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const problem = (message, status = 400) => Object.assign(new Error(message), { status, publicMessage: message });
 const answers = {
@@ -117,7 +117,9 @@ function createHelp(database, config, { fetch: request = fetch, now = Date.now, 
       }
       const prior = memory?.conversation?.topic;
       if (external) {
-        const result=await groq(question,Boolean(!free && body.plan===true && body.boardId));
+        const canPlan=Boolean(!free && body.plan===true && body.boardId);
+        const refs=canPlan && body.visible?bindings((await store.history()).turns,body.visible):{};
+        const result=await groq(question,canPlan,refs);
         if (result) return sendJson(res,200,{...result,provider:'groq'});
         res.setHeader('X-Atlas-IA','local');
         if (proposal) return sendJson(res,200,{answer:'Confira a ação antes de confirmar.',proposal});

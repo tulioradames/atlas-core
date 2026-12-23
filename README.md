@@ -42,6 +42,10 @@ flowchart LR
 
 ## Novidades da V2.6.0
 
+**Revisões 7 a 10.** A Íris inicia em Groq + local e permite separar subelementos entre dois registros. É possível combinar filtros, criar ou reutilizar setores, criar registros e distribuir famílias por coluna. A prévia mostra quantos registros serão movidos e quais destinos serão usados. A sincronização do quadro é verificada antes da gravação.
+
+Uma continuação pode usar a coluna ou o destino da última operação confirmada no quadro. Por exemplo, peça “Crie um setor por valor da coluna Região”, confirme a prévia e depois peça “Distribua os registros nos setores existentes pela mesma coluna”. Valores sem destino correspondente permanecem na origem. Para consultar sem mover, peça uma contagem por coluna.
+
 **Revisão 6.** Quadros longos mantêm a posição lateral durante atualizações e arrastes. A Íris pode transformar colunas em subelementos inclusive em registros únicos, pedir a coluna em caso de dúvida e reaproveitar correções enquanto o usuário permanece no quadro. A integração opcional com a Groq usa a IA local como reserva.
 
 Painéis com setores, cartões de observação, indicadores por seleção e subelementos. Íris local com histórico privado, conversa livre, análises e prévia de ações. Importação de planilhas com preservação de status.
@@ -210,7 +214,9 @@ sessão, SMTP e chaves de assinatura ficam exclusivamente no servidor.
 
 A Íris usa dois serviços privados na rede da API: `atlas-semantic:8080` (classificação em `server/atlas-ia`) e `iris-chat:8080` (servidor llama.cpp com API de chat compatível e streaming). Não exponha essas portas publicamente. Os pesos dos modelos não estão incluídos.
 
-Por padrão, a Íris funciona localmente. Para habilitar a opção externa, configure `ATLAS_HELP_KEY_FILE` na API com o caminho de um arquivo de segredo fora do repositório. No modo **Groq + local**, após autorização, a Íris envia à Groq a pergunta atual, sem anexar histórico nem linhas do quadro. Não inclua dados confidenciais na pergunta. As propostas de alteração exigem confirmação.
+Para interpretar continuações, a API do Atlas compara os nomes visíveis de colunas e setores com o histórico do usuário naquele quadro. Quando há uma referência identificável, a Groq recebe um marcador como `@field` ou `@target`, sem o nome original. O texto digitado na própria pergunta é enviado como está.
+
+A Íris inicia em **Groq + local**, com a autorização de envio desmarcada a cada nova sessão. A opção **Somente local** mantém as consultas no Atlas. Para habilitar a opção externa, configure `ATLAS_HELP_KEY_FILE` na API com o caminho de um arquivo de segredo fora do repositório. No modo **Groq + local**, após autorização, a Íris envia à Groq a pergunta atual, sem anexar histórico nem linhas do quadro. Não inclua dados confidenciais na pergunta. As propostas de alteração exigem confirmação.
 
 Se faltar a chave, a cota acabar ou a consulta falhar, o Atlas usa o processamento local. Os limites internos são por processo e não substituem os limites da conta na Groq.
 2. Crie um usuário PostgreSQL exclusivo para a API e conceda a ele o papel

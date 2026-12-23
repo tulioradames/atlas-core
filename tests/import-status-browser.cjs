@@ -47,7 +47,22 @@ catch (_) {
         : original(url, opts);
       document.querySelector('#atlas-help-toggle').click();
     });
-    await page.locator('#atlas-help input[type=checkbox]').check();
+    const provider=page.getByLabel('Modo da Íris');
+    const authorization=page.locator('#atlas-help .atlas-help-consent input[type=checkbox]');
+    assert.equal(await provider.inputValue(),'groq');
+    assert.equal(await authorization.isChecked(),false);
+    await provider.selectOption('auto');
+    await authorization.check();
+    await page.evaluate(()=>{
+      window.AtlasHelp.stop();
+      window.AtlasHelp.start({getToken: () => 'test', boardId: () => document.querySelector('.atlas-v2-board-row.is-active')?.dataset.boardId,
+        columns: () => window.__ATLAS_TEST__.board().columns.map(c=>c.name), prepare: window.__ATLAS_TEST__.prepareAssistantAction});
+      document.querySelector('#atlas-help-toggle').click();
+    });
+    assert.equal(await provider.inputValue(),'groq');
+    assert.equal(await authorization.isChecked(),false);
+    await provider.selectOption('auto');
+    await authorization.check();
     for (const label of ['Cancelar','Confirmar','Confirmar']) {
       await page.locator('#atlas-help-question').fill('Crie um setor chamado Vistorias ABC');
       await page.locator('#atlas-help button[type=submit]').click();
@@ -55,7 +70,7 @@ catch (_) {
       const count = await page.evaluate(() => window.__ATLAS_TEST__.groups().filter(name => name === 'Vistorias ABC').length);
       assert.equal(count, label === 'Cancelar' ? 0 : 1);
     }
-    await page.locator('#atlas-help input[type=checkbox]').uncheck();
+    await page.locator('#atlas-help .atlas-help-consent input[type=checkbox]').uncheck();
     const ids = await page.evaluate(() => {
       const board = window.__ATLAS_TEST__.board();
       board.columns.push({id:'nome', name:'Nome', type:'text'}, {id:'cidade', name:'Cidade', type:'text'});
@@ -106,6 +121,37 @@ catch (_) {
     await page.locator('#atlas-help').getByText(/Agrupamento concluído: 1 principais e 1 subelementos/).waitFor();
     assert.deepEqual(await page.evaluate(() => window.__ATLAS_TEST__.board().groups.flatMap(g => g.items)
       .filter(r=>r.name==='Cidade C').map(r=>r.subitems.map(s=>s.name))), [['POP 4']]);
+    await page.evaluate(()=>{
+      const board=window.__ATLAS_TEST__.board();
+      board.columns.push({id:'state',name:'UF',type:'text'});
+      const parent=board.groups.flatMap(g=>g.items).find(r=>r.name==='Cidade A');
+      parent.name='Queimadas';
+      parent.values={nome:'Manter'};
+      parent.subitems=Array.from({length:4},(_,i)=>({...parent.subitems[i%2],id:'test'+i,name:'Ponto '+i,values:{state:i?'BA':'PB'}}));
+    });
+    await askHierarchy('Quero separar os elementos de Queimadas, um para a Bahia e outro para a Paraíba');
+    const editor=page.locator('.iris-split').last();
+    assert.equal(await editor.getByLabel('Elemento original').inputValue(),'Queimadas - PB');
+    assert.equal(await editor.locator('input:checked').count(),3);
+    await editor.getByText('Ver prévia').click();
+    await page.locator('#atlas-help').getByRole('button',{name:'Cancelar',exact:true}).click();
+    const result=()=>page.evaluate(()=>window.__ATLAS_TEST__.board().groups.flatMap(g=>g.items)
+      .filter(r=>r.name.startsWith('Queimadas')).map(r=>[r.name,r.values.nome||'',r.subitems.map(c=>c.id)]));
+    assert.deepEqual(await result(),[['Queimadas','Manter',['test0','test1','test2','test3']]]);
+    await editor.getByText('Ver prévia').click();
+    await page.locator('#atlas-help').getByRole('button',{name:'Confirmar',exact:true}).click();
+    await page.getByText(/Separação concluída:/).last().waitFor();
+    assert.deepEqual(await result(),[['Queimadas - PB','Manter',['test0']],['Queimadas - BA','',['test1','test2','test3']]]);
+    await page.evaluate(()=>{window.__ATLAS_TEST__.board().columns=window.__ATLAS_TEST__.board().columns.filter(c=>c.id!=='state');});
+    await askHierarchy('Divida o elemento Queimadas - BA em dois');
+    assert.equal(await editor.locator('input:checked').count(),0);
+    assert.equal(await editor.getByText('Ver prévia').isDisabled(),true);
+    await editor.getByLabel('Novo elemento').fill('Outra cidade');
+    await editor.locator('input[type=checkbox]').first().check();
+    assert.equal(await editor.getByText('Ver prévia').isEnabled(),true);
+    await editor.getByText('Ver prévia').click();
+    await page.locator('#atlas-help').getByRole('button',{name:'Cancelar',exact:true}).click();
+    assert.equal((await result()).length,2);
     await page.evaluate(() => {
       const api = window.__ATLAS_TEST__, board = api.board();
       const sector = board.groups[0];
@@ -127,7 +173,7 @@ catch (_) {
       window.beforeLesson=window.fetch;
       window.fetch=async()=>Response.json({ok:true,answer:'Pedido não reconhecido.'});
     });
-    await page.locator('#atlas-help input[type=checkbox]').check();
+    await page.locator('#atlas-help .atlas-help-consent input[type=checkbox]').check();
     const missed=await ask('Fecha a conta de Valor');
     await missed.getByLabel('Corrigir interpretação').selectOption('sum');
     await page.locator('#atlas-help button[type=submit]:enabled').waitFor();
@@ -139,7 +185,7 @@ catch (_) {
     await page.evaluate(()=>{window.fetch=window.beforeLesson;});
     const mode=page.getByLabel('Modo da Íris');
     await mode.selectOption('groq');
-    assert.equal(await page.locator('#atlas-help input[type=checkbox]').isChecked(),false);
+    assert.equal(await page.locator('#atlas-help .atlas-help-consent input[type=checkbox]').isChecked(),false);
     await page.evaluate(()=>{
       window.probes=[];
       window.fetch=async(url,opts)=>{
@@ -151,12 +197,12 @@ catch (_) {
     });
     await ask('Qual o total geral de Custo?');
     assert.equal(await page.evaluate(()=>window.probes.length),0);
-    await page.locator('#atlas-help input[type=checkbox]').check();
+    await page.locator('#atlas-help .atlas-help-consent input[type=checkbox]').check();
     assert.match(await (await ask('Qual o total geral de Custo?')).innerText(),/Soma de Custo: 14/);
     assert.equal(await page.evaluate(()=>window.probes[0].consent),'groq');
     await mode.selectOption('auto');
     await page.evaluate(()=>{window.fetch=window.beforeLesson;});
-    await page.locator('#atlas-help input[type=checkbox]').uncheck();
+    await page.locator('#atlas-help .atlas-help-consent input[type=checkbox]').uncheck();
     assert.match(await (await ask('Some a coluna Valor dos selecionados')).innerText(),/Valor: 30/);
     assert.match(await (await ask('Qual a média de Valor dos selecionados?')).innerText(),/Valor: 15/);
     for (const step of ['cancel','stale','apply']) {
@@ -182,7 +228,7 @@ catch (_) {
       a.subitems=[{...a,id:'child-demo',name:'Filho',subitems:[]}];
       window.fetch = async () => Response.json({answer:'Prévia',proposal:{action:'build-dashboard',conditions:['late'],groupBy:'sector'}});
     });
-    await page.locator('#atlas-help input[type=checkbox]').check();
+    await page.locator('#atlas-help .atlas-help-consent input[type=checkbox]').check();
     const prompt = 'Crie um dashboard com as obras atrasadas por setor';
     const plan = await ask(prompt);
     assert.match(await plan.innerText(),/Em atraso: 1/);
@@ -232,6 +278,48 @@ catch (_) {
     });
     await page.getByRole('combobox',{name:'Modo da Íris'}).selectOption('free');
     assert.equal(await (await ask('Crie um setor chamado Vistorias')).innerText(),'Vamos conversar.');
+    const planResult=await page.evaluate(async()=>{
+      const api=window.__ATLAS_TEST__, b=api.board();
+      const make=(id,value)=>({id,name:id,groupId:'source',values:{phase:value},subitems:[]});
+      const items=['Novo','Aguardando','Em rota','Feito',''].map((v,i)=>make('r'+i,v));
+      items[0].subitems.push({...make('child','Feito'),parentId:'r0'});
+      b.columns=[{id:'phase',name:'Fase',type:'status',settings:{options:[]}}];
+      b.groups=[{id:'source',name:'Origem',items},{id:'old',name:'Novo',items:[]}];
+      const plan=steps=>api.prepareAssistantAction({action:'plan',steps},b.id,'');
+      const rules=items.slice(0,4).map(r=>({op:'move',where:[{field:'Fase',op:'eq',value:r.values.phase}],target:r.values.phase}));
+      const catalog=await plan([{op:'catalog',by:'Fase'}]);
+      const limited=await plan([{op:'distribute',by:'Fase',existing:true}]);
+      const count=await plan([{op:'inspect',by:'Fase',where:[{field:'Registro',op:'contains',value:'r'}]}]);
+      const conflict=await plan([...rules,{...rules[0],target:'Outro'}]);
+      const missing=await plan([{op:'distribute',by:'Inexistente'}]);
+      const stale=await plan(rules);
+      api.selected.add('r1');
+      const blocked=await stale.run();
+      const partial=await plan([{op:'distribute',by:'Fase',scope:'selected'}]);
+      api.selected.clear();
+      const byField=await plan([{op:'distribute',by:'Fase'}]);
+      const preview=await plan([...rules,{op:'create',target:'Novo',name:'Teste'}]);
+      const before=[b.groups.length,items.length];
+      const done=await preview.run();
+      const child=b.groups[1].items[0]?.subitems[0];
+      return {catalog:catalog.title,limited:limited.title,count:count.info,
+        conflict:conflict.info,missing:missing.info,blocked,partial:partial.title,all:byField.title,
+        before,done,child:child?.groupId,groups:b.groups.map(g=>g.items.map(r=>r.name))};
+    });
+    assert.match(planResult.catalog,/0 elemento.*0 subelemento/);
+    assert.match(planResult.limited,/1 elemento.*1 subelemento/);
+    assert.match(planResult.limited,/4 elemento.*sem setor correspondente/);
+    assert.match(planResult.count,/5 elemento/);
+    assert.match(planResult.count,/Sem valor: 1/);
+    assert.match(planResult.conflict,/destinos diferentes/);
+    assert.match(planResult.missing,/Inexistente/);
+    assert.match(planResult.blocked,/mudou/);
+    assert.match(planResult.partial,/1 elemento/);
+    assert.match(planResult.all,/4 elemento/);
+    assert.deepEqual(planResult.before,[2,5]);
+    assert.match(planResult.done,/concluído/);
+    assert.equal(planResult.child,'old');
+    assert.deepEqual(planResult.groups,[['r4'],['r0','Teste'],['r1'],['r2'],['r3']]);
     assert.deepEqual(errors, []);
     console.log('PASS: status CSV no quadro');
   } finally { await browser.close(); }

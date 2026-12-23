@@ -13,10 +13,10 @@
   const erase = panel.querySelector('.atlas-help-clear');
   const mode = document.createElement('select');
   mode.setAttribute('aria-label','Modo da Íris');
-  mode.add(new Option('Automático','auto'));
-  mode.add(new Option('Conversa livre','free'));
   mode.add(new Option('Groq + local','groq'));
   mode.add(new Option('Groq · conversa','groq-free'));
+  mode.add(new Option('Somente local','auto'));
+  mode.add(new Option('Local · conversa','free'));
   const externalMode=()=>mode.value.startsWith('groq');
   function updateConsent() {
     consent.checked=false;
@@ -24,7 +24,12 @@
       ? ' Autorizo enviar cada pergunta à Groq, com IA local de reserva. Não inclua dados confidenciais.'
       : ' Consultar a IA local do Atlas. Não inclua senhas.';
   }
-  let usingGroq=false;
+  function resetProvider() {
+    mode.value='groq';
+    updateConsent();
+  }
+  resetProvider();
+  let usingGroq=true;
   mode.onchange=()=>{
     if (usingGroq!==externalMode()) updateConsent();
     usingGroq=externalMode();
@@ -158,7 +163,7 @@
   window.AtlasHelp = {
     start(value) { options = value; checkScope(); },
     checkScope,
-    stop() { options = null; clear(); mode.value='auto'; usingGroq=false; updateConsent(); panel.hidden = true; trigger.setAttribute('aria-expanded', 'false'); input.value = ''; },
+    stop() { options = null; clear(); resetProvider(); usingGroq=true; panel.hidden = true; trigger.setAttribute('aria-expanded', 'false'); input.value = ''; },
   };
   trigger.addEventListener('click', () => {
     panel.hidden = !panel.hidden; trigger.setAttribute('aria-expanded', String(!panel.hidden));
@@ -234,6 +239,7 @@
   // Correções duram só neste quadro e sessão. A chave não contém os nomes das colunas.
   const lessons = new Map();
   const actions = {
+    split:'Separar um elemento em dois',
     convert:'Coluna em filhos de cada registro', merge:'Agrupar nomes repetidos',
     operation:'Analisar o quadro', sum:'Somar coluna', average:'Calcular média',
     late:'Painel de atrasos por setor', table:'Abrir tabela', kanban:'Abrir Kanban',
@@ -274,6 +280,55 @@
     };
     block.append(select);
   }
+  function splitEditor(plan, submit) {
+    const card=message('Qual elemento você quer separar em dois?');
+    const pick=document.createElement('select');
+    pick.setAttribute('aria-label','Elemento para separar');
+    pick.add(new Option('Escolher elemento…',''));
+    for (const p of plan.split) pick.add(new Option(p.sector+' / '+p.name+' ('+p.rows.length+')',p.id));
+    const form=document.createElement('div');
+    form.className='iris-split';
+    card.append(pick,form);
+    pick.onchange=()=>{
+      form.replaceChildren();
+      const p=plan.split.find(entry=>entry.id===pick.value);
+      if (!p) return;
+      const states=[...new Set(p.rows.map(r=>r.state))];
+      const auto=states.length===2 && states.every(Boolean);
+      function field(title,value) {
+        const label=document.createElement('label'), input=document.createElement('input');
+        input.type='text'; input.maxLength=200; input.value=value;
+        label.append(title,input); form.append(label); return input;
+      }
+      const first=field('Elemento original',p.name+(auto?' - '+states[0]:''));
+      const second=field('Novo elemento',p.name+(auto?' - '+states[1]:''));
+      const list=document.createElement('div'), count=document.createElement('p');
+      list.className='iris-split-rows';
+      const preview=document.createElement('button');
+      preview.type='button'; preview.textContent='Ver prévia';
+      const checks=p.rows.map(row=>{
+        const label=document.createElement('label'), check=document.createElement('input');
+        check.type='checkbox'; check.checked=auto && row.state===states[1];
+        label.append(check,row.name+(row.state?' · '+row.state:'')); list.append(label);
+        return check;
+      });
+      const ids=()=>p.rows.filter((r,i)=>checks[i].checked).map(r=>r.id);
+      function update() {
+        const n=ids().length;
+        count.textContent=(p.rows.length-n)+' no original · '+n+' no novo';
+        preview.disabled=!n || n===p.rows.length || !first.value.trim() || !second.value.trim() ||
+          first.value.trim().toLowerCase()===second.value.trim().toLowerCase();
+      }
+      form.oninput=update;
+      preview.onclick=()=>submit({split:true,id:p.id,original:p.name,signature:p.signature,ids:ids(),first:first.value,second:second.value});
+      form.append(auto?'Sugestão por estado · marcados vão para o novo elemento':'Mover para o novo elemento',list,count,preview);
+      update();
+    };
+    pick.value=plan.suggested;
+    pick.onchange();
+    log.scrollTop=card.offsetTop-log.offsetTop;
+  }
+
   async function ask(question, choice, corrected) {
     if (!question || controller) return;
     const normalized = question.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -296,21 +351,25 @@
       && !/\b(resumo|resuma|liste|quantos|quais|mostre|analise|some|media|soma|status dos)\b/.test(normalized);
     const each = !hierarchy && !/\b(duplicad\w*|repetid\w*|iguais|mesmo nome)\b/.test(normalized);
     const sample = !free && !choice && options?.boardId?.() ? pattern(question) : {};
-    const learned = corrected || (!blocked && !free && lessons.get(sample.key));
+    const learned = corrected || (!external && !blocked && !free && lessons.get(sample.key));
     const metric = learned==='sum' || learned==='average';
     const tool = learned==='convert' || learned==='merge' ? 'hierarchy' : metric ? 'operation'
       : learned==='late' ? 'build-dashboard' : learned;
-    const local = tool || (free ? '' : statusRequest && !blocked ? 'operation' : graphical || blocked || (recall && !followup) ? ''
+    const split = choice?.split || (!choice && !free && !blocked && !graphical &&
+      !/\b(grupos?|setor|setores|por coluna|por status)\b/.test(normalized) &&
+      /\b(separ\w*|divid\w*|desagrup\w*|desmembr\w*)\b/.test(normalized) &&
+      /\b(elementos?|registros?|sub[ -]?(itens|elementos?)|itens|filhos?|dois|duas)\b/.test(normalized));
+    const local = tool || (split ? 'split' : free ? '' : statusRequest && !blocked ? 'operation' : graphical || blocked || (recall && !followup) ? ''
       : choice || hierarchy || shape || (intent === 'hierarchy' && child) ? 'hierarchy'
       : operation || (intent === 'operation' && read) ? 'operation' : '');
     if (/gsk_[a-z0-9_-]{15,}|-----BEGIN .*PRIVATE KEY|\bBearer\s+\S{15,}|(?:senha|password|token|api[_ -]?key)\s*[:=]\s*\S+/i.test(question)) {
       status.textContent='Não envie credenciais.'; return;
     }
-    if ((external || !local) && !consent.checked) { status.textContent = 'Autorize a consulta para continuar.'; return; }
+    if (((external && local!=='split') || !local) && !consent.checked) { status.textContent = 'Autorize a consulta para continuar.'; return; }
     const token = options?.getToken();
     const boardId = options?.boardId?.();
     if (!token) { status.textContent = 'Entre novamente no Atlas para usar o assistente.'; return; }
-    message(choice ? 'Usar coluna: ' + choice.name : corrected ? actions[corrected] : question, true);
+    message(choice?.split ? 'Revisar separação' : choice ? 'Usar coluna: ' + choice.name : corrected ? actions[corrected] : question, true);
     if (!choice && !corrected) input.value = '';
     if (learned) message('Interpretação nesta sessão: '+actions[learned]+'.');
     const turn = generation;
@@ -325,7 +384,7 @@
       try { return (await memory({append:{question,answer}})).id; }
       catch { if (generation===turn) status.textContent='Não consegui salvar esta conversa no histórico.'; }
     }
-    const remotePlan = external && !learned;
+    const remotePlan = external && !learned && local!=='split';
     const browserOnly = local && !remotePlan;
     button.disabled = true; status.textContent = browserOnly ? 'Conferindo registros…' : remotePlan ? 'Consultando a Groq…' : 'Interpretando o pedido…';
     controller = new AbortController(); const activeController = controller;
@@ -337,6 +396,7 @@
         method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: activeController.signal,
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ question, mode: 'assistant', conversation:true, free, memory:true, boardId, plan: !free && Boolean(boardId),
+          ...(remotePlan && !free && boardId ? {visible:options?.visible?.()} : {}),
           browserFallback: Boolean(local), ...(remotePlan ? { consent: 'groq' } : { consent: 'local' }) }),
       });
       if (turn !== generation) return;
@@ -359,6 +419,15 @@
           ? 'Altere o status dos selecionados para ' + statusRequest[1] : data.contextQuestion || question;
         const plan = await options?.prepare?.(data.proposal, boardId, instruction, choice);
         if (turn !== generation || boardId !== options?.boardId?.()) return;
+        if (plan?.split) {
+          splitEditor(plan,value=>{
+            if (controller || turn!==generation || token!==options?.getToken() ||
+                boardId!==options?.boardId?.() || mode.value.endsWith('free')) return;
+            void ask(question,value);
+          });
+          await record('Aguardando escolha dos subelementos.');
+          return;
+        }
         if (!plan || plan.info) {
           const info = plan?.info || 'Não foi possível preparar essa ação. Confira o quadro aberto, a visualização e suas permissões.';
           const block = message(info);
@@ -398,6 +467,12 @@
             card.textContent = 'Executando…';
             const result = await plan.run();
             if (turn !== generation || token !== options?.getToken()) return;
+            if (result?.splitDone) {
+              for (const editor of log.querySelectorAll('.iris-split')) {
+                editor.previousElementSibling?.remove();
+                editor.remove();
+              }
+            }
             card.textContent = result?.message || result;
             if (result?.sectionId) {
               try { await memory({sectionId:result.sectionId}); }

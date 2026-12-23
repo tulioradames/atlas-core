@@ -15,7 +15,7 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.6.0-scroll-oficial-r6';
+  const ATLAS_BUILD = '2.6.0-iris-contexto-r10';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
@@ -26,6 +26,9 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
       version: 'V2.6.0 Oficial',
       date: '2026-12-22',
       notes: [
+        'Íris: combine filtros, criação de setores e registros e movimentações em uma prévia antes de confirmar.',
+        'Íris: separe um elemento em dois no mesmo setor. Confira a sugestão por UF ou Estado ou escolha os filhos manualmente antes de confirmar.',
+        'Íris: Groq + local já vem selecionada ao entrar. O envio à Groq exige autorização na sessão.',
         'Tabelas extensas: a tabela e o cabeçalho mantêm a posição lateral durante atualizações e arrastes.',
         'Íris: escolha Groq + local para consultar a Groq com a pergunta atual. Se o serviço estiver indisponível, a IA local assume.',
         'Íris: corrija a interpretação na conversa para reaproveitar o pedido com outras colunas enquanto permanecer no quadro. A conversão em filhos também aceita registros únicos.',
@@ -5053,12 +5056,314 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
     };
   }
 
+  async function prepareSplit(context, question, allowed, choice) {
+    const {board}=context;
+    if (!await ensureBoardViewData(board,{full:true,renderAfter:false}) || !allowed())
+      return {info:'Não consegui conferir o quadro. Tente novamente.'};
+    const candidates=[];
+    for (const group of board.groups) {
+      const scope={...context,groupId:group.id};
+      if (!hasPermission('view',scope) || !hasPermission('create',scope)) continue;
+      for (const parent of group.items) {
+        const children=visibleSubitems(board,parent);
+        if (parent.archived || children.length<2 || ![parent,...children].every(row=>{
+          const target={...scope,itemId:row.id};
+          return hasPermission('view',target) && hasPermission('edit',target);
+        })) continue;
+        const uf=board.columns.find(c=>/^(uf|estado)$/.test(normalizeSearchText(c.name)) &&
+          columnAppliesToGroup(c,group.id) && hasPermission('view',{...scope,columnId:c.id}) &&
+          children.every(row=>hasPermission('view',{...scope,columnId:c.id,itemId:row.id})));
+        const rows=children.map(row=>{
+          const value=uf && row.values?.[uf.id];
+          return {id:row.id,name:row.name,state:typeof value==='string'?value.trim():''};
+        });
+        const signature=JSON.stringify([group.id,parent.name,rows]);
+        candidates.push({group,parent,children,rows,signature});
+      }
+    }
+    if (!candidates.length) return {info:'Não encontrei um elemento com dois ou mais filhos ativos que você possa separar neste quadro.'};
+    const q=' '+hierarchyKey(question)+' ';
+    const named=candidates.filter(c=>q.includes(' '+hierarchyKey(c.parent.name)+' '));
+    const selected=candidates.filter(c=>runtime.selectedItems.has(c.parent.id));
+    if (!choice) return {
+      split:candidates.map(({group,parent,rows,signature})=>({id:parent.id,name:parent.name,sector:group.name,rows,signature})),
+      suggested:named.length===1 ? named[0].parent.id : !named.length && selected.length===1 ? selected[0].parent.id : ''
+    };
+    const match=candidates.find(c=>c.parent.id===choice.id && c.signature===choice.signature);
+    const stale='Os dados ou as permissões mudaram. Peça uma nova separação.';
+    if (!match) return {info:stale};
+    const {group,parent,children}=match;
+    const moving=children.filter(c=>choice.ids.includes(c.id));
+    const first=choice.first.trim(),second=choice.second.trim();
+    const names=[first,second].map(normalizeSearchText);
+    if (!moving.length || moving.length>=children.length || moving.length!==choice.ids.length ||
+        !first || !second || first.length>200 || second.length>200 || names[0]===names[1] ||
+        group.items.some(r=>r!==parent && !r.archived && names.includes(normalizeSearchText(r.name))))
+      return {info:'Use dois nomes distintos e disponíveis no setor, com pelo menos um filho em cada elemento.'};
+    const revision=runtime.dataRevision;
+    const valid=()=>allowed() && runtime.dataRevision===revision && group.items.includes(parent) &&
+      board.groups.includes(group) && parent.name===choice.original &&
+      children.every(c=>parent.subitems.includes(c) && !c.archived) &&
+      hasPermission('create',{...context,groupId:group.id}) &&
+      [parent,...children].every(c=>hasPermission('edit',{...context,groupId:group.id,itemId:c.id}));
+    return {
+      title:board.name+' / '+group.name+'\nSeparar “'+parent.name+'”?\n'+first+' (original): '+(children.length-moving.length)+
+        ' filho(s). Os campos do pai permanecem aqui.\n'+second+' (novo): '+moving.length+' filho(s): '+
+        moving.slice(0,8).map(c=>c.name).join(', ')+(moving.length>8?'…':'')+'.',
+      async run() {
+        if (!valid() || !await confirmServerConnection()) return stale;
+        const remote=runtime.remoteMode;
+        if (remote && (runtime.remoteSyncing || !await syncRemoteData())) return 'Aguarde a sincronização e peça outra prévia.';
+        if (!valid()) return stale;
+        const created=item(id('item'),group.id,second,{});
+        created.order=nextItemOrder(group.items);
+        if (remote) {
+          const rows=[
+            {...remoteItemRowForAttachment(context,{group,item:parent,collection:group.items}),nome:first,ordem:parent.order??group.items.indexOf(parent)},
+            {...remoteItemRowForAttachment(context,{group,item:created}),ordem:created.order},
+            ...moving.map(child=>remoteItemRowForAttachment(context,{group,item:child,parent:created,collection:moving}))
+          ];
+          const conflicts=await verifyRemoteSyncConflicts('atlas_v2_items',rows.filter(r=>r.id!==created.id),[],runtime.remoteRows?.atlas_v2_items);
+          if (conflicts.length || !valid()) return stale;
+          const {data,error}=await runtime.authClient.rpc('atlas_v2_apply_sync_batch',{p_changes:{atlas_v2_items:rows},p_removals:{}});
+          if (error || !data?.success || Number(data.applied)!==rows.length || !valid())
+            return 'Atualize o quadro para conferir a gravação antes de tentar novamente.';
+          rows.forEach(row=>replaceRemoteBaselineRow('atlas_v2_items',row));
+        }
+        parent.name=first;
+        parent.subitems=parent.subitems.filter(c=>!moving.includes(c));
+        created.subitems=moving;
+        moving.forEach((child,order)=>Object.assign(child,{parentId:created.id,order}));
+        parent.subitemsExpanded=created.subitemsExpanded=true;
+        group.items.push(created);
+        runtime.loadedItemValues.add(created.id);
+        runtime.selectedItems.clear();
+        saveData('Elemento separado pela Íris',{remote:!remote});
+        render();
+        return {splitDone:true,message:'Separação concluída: '+first+' e '+second+'.'};
+      }
+    };
+  }
+
+  async function waitForAssistantSync() {
+    const user=runtime.authSession?.user?.id;
+    for (let i=0;i<100 && (runtime.bootstrapRefreshing || runtime.remoteSyncing || runtime.remoteSyncTimer);i++)
+      await new Promise(resolve=>setTimeout(resolve,100));
+    return user===runtime.authSession?.user?.id && !runtime.bootstrapRefreshing &&
+      !runtime.remoteSyncing && !runtime.remoteSyncTimer && (!runtime.remoteMode || runtime.remoteReady);
+  }
+
+  async function prepareBoardPlan(context,steps,allowed) {
+    const {board}=context;
+    const stale='O quadro ou a seleção mudou. Peça uma nova prévia.';
+    if (!Array.isArray(steps) || !steps.length || steps.length>24) return null;
+    if (!await ensureBoardViewData(board,{full:true,renderAfter:false}) || !allowed()) return {info:stale};
+    const revision=runtime.dataRevision, selected=new Set(runtime.selectedItems);
+    const valid=()=>allowed() && runtime.dataRevision===revision && selected.size===runtime.selectedItems.size &&
+      [...selected].every(key=>runtime.selectedItems.has(key));
+    const key=normalizeSearchText, targets=new Map(), assignments=new Map(), fields=new Set();
+    const columns=visibleAssistantColumns(context);
+    const fail=message=>{throw new Error(message);};
+    let order=nextItemOrder(board.groups);
+    function destination(label) {
+      const name=String(label??'').trim(), k=key(name);
+      if (!k || name.length>80) fail('Informe um nome de setor de até 80 caracteres.');
+      if (!targets.has(k)) {
+        if (targets.size>=30) fail('O plano ultrapassa 30 destinos. Restrinja o filtro.');
+        const matches=board.groups.filter(g=>key(g.name)===k);
+        if (matches.length>1) fail('Há setores com o mesmo nome: '+name+'. Diferencie os nomes antes de continuar.');
+        const sector=matches[0] || {...group(id('group'),name,'#008477'),order:order++};
+        if (!hasPermission('create',matches.length?{...context,groupId:sector.id}:context))
+          fail('Sem permissão para criar registros no destino.');
+        targets.set(k,{sector,fresh:!matches.length,creates:[],moves:[]});
+      }
+      return targets.get(k);
+    }
+    function reader(field) {
+      const k=key(field);
+      if (k==='registro') return row=>row.name;
+      if (k==='setor') return (_,g)=>g.name;
+      let matches=columns.filter(c=>key(c.name)===k);
+      if (!matches.length && k==='status') matches=columns.filter(c=>c.type==='status');
+      if (matches.length!==1 || !['text','number','select','status','date','currency','percentage'].includes(matches[0].type))
+        fail('Indique uma coluna simples e sem ambiguidade para “'+field+'”.');
+      const c=matches[0];
+      fields.add(c.id);
+      return (row,g)=>{
+        if (!columnAppliesToGroup(c,g.id)) return undefined;
+        if (!hasPermission('view',{...context,groupId:g.id,itemId:row.id,columnId:c.id}))
+          fail('Não posso consultar todos os campos do filtro.');
+        return row.values?.[c.id]??'';
+      };
+    }
+    const ops={eq:'=',contains:'contém',empty:'vazio',gt:'>',lt:'<'};
+    function filter({field,op,value}) {
+      const read=reader(field);
+      if (!Object.hasOwn(ops,op) || (op!=='empty' && !key(value))) fail('Filtro incompleto.');
+      return (row,g)=>{
+        const v=read(row,g);
+        if (v===undefined) return false;
+        if (op==='empty') return !key(v);
+        if (op==='eq') return key(v)===key(value);
+        if (op==='contains') return key(v).includes(key(value));
+        const a=parseImportNumber(v), b=parseImportNumber(value);
+        return a!=null && b!=null && (op==='gt'?a>b:a<b);
+      };
+    }
+    // Resolve every predicate against the original rows, never against intermediate moves.
+    const rules=[], rows=[], checks=[], existing=[], groups=[], updates=[];
+    const unmatched=new Set();
+    const sectorKeys=new Set(board.groups.map(g=>key(g.name)));
+    const reading=steps.every(s=>s.op==='inspect');
+    let children=0, moved=0, created=0, scanned=0;
+    try {
+      for (const {op,target,name,scope='all',where=[],by,existing} of steps) {
+        if ((op==='inspect')!==reading) return null;
+        if (existing && target && !sectorKeys.has(key(target))) fail('O destino anterior não está mais disponível.');
+        const dest=['distribute','catalog','inspect'].includes(op)?null:destination(target);
+        if (op==='ensure') continue;
+        if (op==='create') {
+          if (!key(name) || name.length>120 || [...dest.sector.items,...dest.creates].some(r=>key(r.name)===key(name)))
+            fail('Confira o nome do novo registro: “'+name+'”. Pode haver duplicidade.');
+          dest.creates.push(item(id('item'),dest.sector.id,name));
+          continue;
+        }
+        if (!['move','distribute','catalog','inspect'].includes(op) || !['all','selected'].includes(scope) || where.length>6) return null;
+        if (scope==='selected' && !selected.size) fail('Selecione os elementos principais antes de continuar.');
+        const read=dest?null:reader(by), tests=where.map(filter);
+        const criteria=where.map(t=>[t.field,ops[t.op],t.value].join(' ').trim()).join(' e ');
+        const action=reading?'contagem':op==='catalog'?'criar setores sem mover':existing?'mover para setores existentes':'distribuir';
+        rules.push({op,existing,scope,tests,read,dest,counts:new Map(),description:(scope==='selected'?'Seleção':'Quadro')+
+          (criteria?' · '+criteria:'')+' → '+(dest?dest.sector.name:action+' por '+by)});
+      }
+      for (const g of board.groups) for (const row of g.items) {
+        if (row.archived || !hasPermission('view',{...context,groupId:g.id,itemId:row.id})) continue;
+        scanned++;
+        for (const rule of rules) {
+          if (rule.scope==='selected' && !selected.has(row.id)) continue;
+          if (!rule.tests.every(test=>test(row,g))) continue;
+          const label=rule.read?.(row,g);
+          if (reading) {
+            if (label===undefined) continue;
+            const bucket=key(label);
+            const counter=rule.counts.get(bucket) || {name:bucket?String(label):'Sem valor',count:0};
+            counter.count++;
+            rule.counts.set(bucket,counter);
+            continue;
+          }
+          if (!rule.dest && (!key(label) || (rule.existing && !sectorKeys.has(key(label))))) {
+            unmatched.add(row);
+            continue;
+          }
+          const dest=rule.dest || destination(label);
+          if (rule.op==='catalog') continue;
+          if (assignments.has(row) && assignments.get(row)!==dest)
+            fail('Duas regras indicam destinos diferentes para “'+row.name+'”. Ajuste os filtros.');
+          assignments.set(row,dest);
+        }
+        const dest=assignments.get(row);
+        if (dest && dest.sector!==g) dest.moves.push({row,from:g});
+      }
+      if (reading) return {info:rules.map(rule=>{
+        const list=[...rule.counts.values()].sort((a,b)=>b.count-a.count);
+        const total=list.reduce((n,b)=>n+b.count,0);
+        return [rule.description+' · '+total+' elemento(s)',...list.slice(0,30).map(b=>b.name+': '+b.count),
+          ...(list.length>30?['Mais '+(list.length-30)+' categorias.']:[])].join('\n');
+      }).join('\n\n')};
+      for (const {sector,fresh,creates,moves} of targets.values()) {
+        if (fresh) groups.push({id:sector.id,board_id:board.id,nome:sector.name,cor:sector.color,recolhido:false,ordem:sector.order});
+        let next=nextItemOrder(sector.items);
+        function append(row,from,parent,ordem) {
+          if (rows.length>=500) fail('Mais de 500 registros no plano. Use uma seleção menor.');
+          const record={...remoteItemRowForAttachment(context,{group:sector,item:row,parent}),ordem};
+          if (from) {
+            if (!hasPermission('edit',{...context,groupId:from.id,itemId:row.id}))
+              fail('Falta permissão para mover uma das famílias.');
+            if (board.columns.some(c=>columnAppliesToGroup(c,from.id) && !columnAppliesToGroup(c,sector.id) && key(row.values?.[c.id])))
+              fail('Há dados em colunas exclusivas do setor de origem. Compartilhe essas colunas antes de mover.');
+            existing.push(record);
+            if (parent) children++;
+            else for (const cid of fields) checks.push({item_id:row.id,column_id:cid,valor:row.values?.[cid]??null});
+          }
+          rows.push(record);
+          updates.push({row,sector,ordem});
+          row.subitems?.forEach((child,i)=>append(child,from,row,child.order??i));
+        }
+        for (const {row,from} of moves) append(row,from,null,next++);
+        for (const row of creates) append(row,null,null,next++);
+        moved+=moves.length;
+        created+=creates.length;
+      }
+    } catch (err) { return {info:err.message}; }
+    const skipped=[...unmatched].filter(r=>!assignments.has(r)).length;
+    const reason=skipped+' elemento(s) sem valor ou sem setor correspondente permanecem na origem.';
+    if (!rows.length && !groups.length) return {info:skipped?reason:
+      targets.size?'Os destinos já existem e não há elementos a mover.':'Nenhum elemento corresponde aos filtros.'};
+    const summary=[board.name+' · Prévia',...rules.map(r=>r.description)];
+    for (const {sector,fresh,creates,moves} of targets.values())
+      summary.push((fresh?'Criar ':'Usar ')+sector.name+': mover '+moves.length+
+        (creates.length?' · criar '+creates.map(r=>r.name).join(', '):''));
+    summary.push(moved+' elemento(s) com '+children+' subelemento(s) serão movidos. '+(scanned-moved)+' sem alteração.');
+    if (skipped) summary.push(reason);
+    let used=false;
+    // A background refresh can replace objects without changing the confirmed work.
+    const signature=JSON.stringify([summary,board.id,[...selected],checks,
+      [...targets.values()].map(t=>[t.fresh?null:t.sector.id,t.sector.name,t.moves.map(m=>[m.from.id,m.row.id])]),
+      existing.map(r=>[r.id,r.parent_item_id,r.nome,r.arquivado])]);
+    const user=runtime.authSession?.user?.id;
+    return {title:summary.join('\n'),signature,async run(recheck=true){
+      if (used || runtime.page!=='board' || user!==runtime.authSession?.user?.id) return stale;
+      used=true;
+      if (!await confirmServerConnection()) return 'Sem conexão. Nenhuma mudança aplicada.';
+      const remote=runtime.remoteMode;
+      if (remote && !await waitForAssistantSync()) return 'Sincronização ainda pendente. Nada foi alterado.';
+      if (!valid() && remote && recheck && user===runtime.authSession?.user?.id && runtime.dataRevision===revision) {
+        const fresh=await prepareAssistantAction({action:'plan',steps},board.id,'');
+        if (fresh?.signature===signature) return fresh.run(false);
+      }
+      if (!valid()) return stale;
+      if (remote && !await syncRemoteData()) return 'Falha ao sincronizar o quadro. O plano não foi aplicado.';
+      if (!valid()) return stale;
+      if (remote) {
+        for (const [table,list] of [['atlas_v2_items',existing],['atlas_v2_item_values',checks]]) {
+          if ((await verifyRemoteSyncConflicts(table,list,[],runtime.remoteRows?.[table])).length || !valid()) return stale;
+        }
+        const {data,error}=await runtime.authClient.rpc('atlas_v2_apply_sync_batch',{
+          p_changes:{atlas_v2_groups:groups,atlas_v2_items:rows},p_removals:{}});
+        if (error || !data?.success || Number(data.applied)!==rows.length+groups.length || !valid())
+          return 'Não consegui confirmar a gravação. Atualize o quadro antes de tentar novamente.';
+        groups.forEach(r=>replaceRemoteBaselineRow('atlas_v2_groups',r));
+        rows.forEach(r=>replaceRemoteBaselineRow('atlas_v2_items',r));
+      }
+      for (const {sector,fresh,creates,moves} of targets.values()) {
+        if (fresh) board.groups.push(sector);
+        for (const {row,from} of moves) {
+          from.items.splice(from.items.indexOf(row),1);
+          sector.items.push(row);
+        }
+        sector.items.push(...creates);
+        creates.forEach(row=>runtime.loadedItemValues.add(row.id));
+      }
+      updates.forEach(({row,sector,ordem})=>Object.assign(row,{groupId:sector.id,order:ordem}));
+      runtime.selectedItems.clear();
+      saveData('Plano aplicado pela Íris',{remote:!remote});
+      render();
+      return 'Plano concluído: '+groups.length+' setor(es) criado(s), '+created+' elemento(s) criado(s) e '+moved+' movido(s).';
+    }};
+  }
+
   function prepareAssistantAction(proposal, boardId, question, choice) {
+    if (proposal.action==='plan' && runtime.remoteMode && !choice?.syncReady) {
+      return waitForAssistantSync().then(ok=>ok
+        ? prepareAssistantAction(proposal,boardId,question,{syncReady:true})
+        : {info:'Não foi possível atualizar o quadro. Nenhuma ação foi aplicada.'});
+    }
     const {action,name} = proposal;
     const context = findBoard();
     const creating = action === 'group';
     const importing = action === 'import';
-    const permission = creating || ['hierarchy','build-dashboard','refine-dashboard'].includes(action) ? 'configure' : importing ? 'create' : 'view';
+    const inspect=action==='plan' && Array.isArray(proposal.steps) && proposal.steps.every(s=>s.op==='inspect');
+    const permission = creating || (!inspect && ['plan','split','hierarchy','build-dashboard','refine-dashboard'].includes(action)) ? 'configure' : importing ? 'create' : 'view';
     const allowed = () => runtime.page === 'board' && context?.board.id === boardId && boardId &&
       findBoard()?.board === context.board && hasPermission(permission, context) &&
       !runtime.importReviewOpen && !document.getElementById('atlas-v2-overlay-root')?.childElementCount;
@@ -5066,6 +5371,8 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
     if (action === 'build-dashboard') return planDashboard(context,proposal,question,allowed);
     if (action === 'refine-dashboard') return refineDashboard(context.board,proposal,allowed);
     if (action === 'operation') return prepareBoardOperation(context,question,allowed);
+    if (action === 'plan') return prepareBoardPlan(context,proposal.steps,allowed);
+    if (action === 'split') return prepareSplit(context,question,allowed,choice);
     if (action === 'hierarchy') return prepareHierarchy(context, question, allowed, choice, proposal);
     if (creating && (!name || typeof name !== 'string' || name.length > 80 || !question.includes(name))) return null;
     if (!creating && !importing && (!['table','kanban','dashboard','gantt','calendar'].includes(action) || !context.board.views.includes(action))) return null;
@@ -5098,6 +5405,12 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
     if (runtime.remoteMode && runtime.authSession?.access_token && user.status === 'active') {
       window.AtlasSocial?.start({ getUser: currentUser, getToken: () => runtime.authSession?.access_token, notify: toast });
       window.AtlasHelp?.start({ getToken: () => runtime.authSession?.access_token, boardId: () => runtime.page === 'board' ? runtime.data.activeBoardId : null,
+        visible: () => {
+          const ctx=findBoard();
+          if (!ctx?.board) return;
+          return {fields:visibleAssistantColumns(ctx).map(c=>c.name).slice(0,150),
+            groups:ctx.board.groups.filter(g=>hasPermission('view',{...ctx,groupId:g.id})).map(g=>g.name).slice(0,150)};
+        },
         columns: () => visibleAssistantColumns(findBoard()).map(c => c.name), prepare: prepareAssistantAction });
     }
     const avatar = document.getElementById('atlas-v2-user-avatar');
