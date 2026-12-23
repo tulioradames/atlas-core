@@ -39,7 +39,8 @@ catch (_) {
       assert.ok(statuses.includes(value), JSON.stringify({value,statuses,errors}));
     }
     await page.evaluate(() => {
-      window.AtlasHelp.start({getToken: () => 'test', boardId: () => document.querySelector('.atlas-v2-board-row.is-active')?.dataset.boardId, prepare: window.__ATLAS_TEST__.prepareAssistantAction});
+      window.AtlasHelp.start({getToken: () => 'test', boardId: () => document.querySelector('.atlas-v2-board-row.is-active')?.dataset.boardId,
+        columns: () => window.__ATLAS_TEST__.board().columns.map(c=>c.name), prepare: window.__ATLAS_TEST__.prepareAssistantAction});
       const original = window.fetch;
       window.fetch = (url, opts) => url === '/atlas-api/v1/help/ask'
         ? Promise.resolve(Response.json({answer:'Confira', proposal:{action:'group', name:'Vistorias ABC'}}))
@@ -57,7 +58,7 @@ catch (_) {
     await page.locator('#atlas-help input[type=checkbox]').uncheck();
     const ids = await page.evaluate(() => {
       const board = window.__ATLAS_TEST__.board();
-      board.columns.push({id:'pop', name:'Nome POP', type:'text'});
+      board.columns.push({id:'nome', name:'Nome', type:'text'}, {id:'cidade', name:'Cidade', type:'text'});
       const rows = board.groups.flatMap(g => g.items).filter(row => row.name.startsWith('TestePlanilha'));
       rows.forEach((row, i) => {
         row.name = i < 2 ? 'Cidade A' : i < 4 ? 'Cidade B' : 'Cidade C';
@@ -65,8 +66,27 @@ catch (_) {
       });
       return rows.slice(0,2).map(row => row.id);
     });
+    const request = "Quero que voce pegue o campo registro como item e o nome dos pop's sejam sub-itens dele, alem disso cidades com o nome duplicado agrupe em um só";
+    const askHierarchy = async q => {
+      await page.locator('#atlas-help-question').fill(q);
+      await page.locator('#atlas-help button[type=submit]').click();
+      await page.locator('#atlas-help button[type=submit]:enabled').waitFor();
+      return page.locator('.atlas-help-answer').last().innerText();
+    };
+    assert.match(await askHierarchy(request), /coluna de POP/i);
+    await page.evaluate(() => window.__ATLAS_TEST__.board().columns.push({id:'pop', name:'Nome POP', type:'text'}));
+    await page.evaluate(() => window.__ATLAS_TEST__.board().columns.push({id:'other', name:'Nome dos POPs', type:'text'}));
+    assert.match(await askHierarchy(request.replace("pop's", 'POP’s')), /mais de uma coluna de POP/i);
+    await page.getByLabel('Coluna dos subelementos').last().selectOption({label:'Nome POP'});
+    await page.locator('#atlas-help').getByText(/Cidade A → POP 0, POP 1/).last().waitFor();
+    await page.locator('#atlas-help').getByRole('button',{name:'Cancelar',exact:true}).click();
+    await page.evaluate(() => window.__ATLAS_TEST__.board().columns.pop());
+    assert.match(await askHierarchy('Agora faz cada cidade virar pai e os POPs virarem filhos'), /Cidade A → POP 0, POP 1/);
+    await page.locator('#atlas-help').getByRole('button',{name:'Cancelar',exact:true}).click();
+    assert.match(await askHierarchy('Me mostra se tem registros duplicados'), /Cidade A/);
     for (const label of ['Cancelar','Confirmar']) {
-      await page.locator('#atlas-help-question').fill('quero que voce unifique toda a coluna registro que estiverem o mesmo nome. E a coluna nome pop fique como sub elemento');
+      await page.locator('#atlas-help-question').fill(label === 'Confirmar' ? request :
+        'quero que voce unifique toda a coluna registro que estiverem o mesmo nome. E a coluna nome pop fique como sub elemento');
       await page.locator('#atlas-help button[type=submit]').click();
       await page.locator('#atlas-help').getByText(/Cidade A → POP 0, POP 1/).last().waitFor();
       await page.locator('#atlas-help').getByRole('button',{name:label,exact:true}).click();
@@ -79,6 +99,13 @@ catch (_) {
         assert.deepEqual(a[0].subitems.map(row => row.name), ['POP 0','POP 1']);
       }
     }
+    const preview = await askHierarchy('Quero que tansforme a coluna NOME POP no sub-elemento da Coluna Registro');
+    assert.match(preview, /Cidade C → POP 4/);
+    assert.match(preview, /hierarquia existente/);
+    await page.locator('#atlas-help').getByRole('button',{name:'Confirmar',exact:true}).click();
+    await page.locator('#atlas-help').getByText(/Agrupamento concluído: 1 principais e 1 subelementos/).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.__ATLAS_TEST__.board().groups.flatMap(g => g.items)
+      .filter(r=>r.name==='Cidade C').map(r=>r.subitems.map(s=>s.name))), [['POP 4']]);
     await page.evaluate(() => {
       const api = window.__ATLAS_TEST__, board = api.board();
       const sector = board.groups[0];
@@ -93,10 +120,48 @@ catch (_) {
       return page.locator('.atlas-help-answer').last();
     };
     assert.match(await (await ask('Analise a seleção')).innerText(),/Repetido × 2/);
+    await page.evaluate(()=>{
+      const board=window.__ATLAS_TEST__.board();
+      board.columns.push({id:'cost',name:'Custo',type:'number'});
+      board.groups[0].items.forEach(r=>r.values.cost=7);
+      window.beforeLesson=window.fetch;
+      window.fetch=async()=>Response.json({ok:true,answer:'Pedido não reconhecido.'});
+    });
+    await page.locator('#atlas-help input[type=checkbox]').check();
+    const missed=await ask('Fecha a conta de Valor');
+    await missed.getByLabel('Corrigir interpretação').selectOption('sum');
+    await page.locator('#atlas-help button[type=submit]:enabled').waitFor();
+    assert.match(await page.locator('.atlas-help-answer').last().innerText(),/Soma de Valor: 30/);
+    const learned=await ask('Fecha a conta de Custo');
+    assert.match(await learned.innerText(),/Soma de Custo: 14/);
+    await learned.getByLabel('Corrigir interpretação').selectOption('clear');
+    assert.match(await (await ask('Fecha a conta de Custo')).innerText(),/Pedido não reconhecido/);
+    await page.evaluate(()=>{window.fetch=window.beforeLesson;});
+    const mode=page.getByLabel('Modo da Íris');
+    await mode.selectOption('groq');
+    assert.equal(await page.locator('#atlas-help input[type=checkbox]').isChecked(),false);
+    await page.evaluate(()=>{
+      window.probes=[];
+      window.fetch=async(url,opts)=>{
+        const body=JSON.parse(opts.body);
+        if(body.mode==='memory')return Response.json({ok:true});
+        window.probes.push(body);
+        return Response.json({provider:'groq',answer:'',proposal:{action:'operation'},contextQuestion:'Some a coluna Custo'});
+      };
+    });
+    await ask('Qual o total geral de Custo?');
+    assert.equal(await page.evaluate(()=>window.probes.length),0);
+    await page.locator('#atlas-help input[type=checkbox]').check();
+    assert.match(await (await ask('Qual o total geral de Custo?')).innerText(),/Soma de Custo: 14/);
+    assert.equal(await page.evaluate(()=>window.probes[0].consent),'groq');
+    await mode.selectOption('auto');
+    await page.evaluate(()=>{window.fetch=window.beforeLesson;});
+    await page.locator('#atlas-help input[type=checkbox]').uncheck();
     assert.match(await (await ask('Some a coluna Valor dos selecionados')).innerText(),/Valor: 30/);
     assert.match(await (await ask('Qual a média de Valor dos selecionados?')).innerText(),/Valor: 15/);
     for (const step of ['cancel','stale','apply']) {
-      const card = await ask('Altere o status dos selecionados para Fechado');
+      const card = await ask(step === 'cancel' ? 'Quero que você marque os itens selecionados como Fechado.'
+        : step === 'stale' ? 'Pode deixar as linhas selecionadas com status Fechado?' : 'Altere o status dos selecionados para Fechado');
       assert.match(await card.innerText(),/Aberto → Fechado/);
       if (step === 'stale') await page.evaluate(()=>window.__ATLAS_TEST__.selected.clear());
       await card.getByText(step === 'cancel' ? 'Cancelar' : 'Confirmar',{exact:true}).click();

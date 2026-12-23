@@ -3,6 +3,7 @@ const { memoryStore, resolveMemory, grouping, recall } = require('./iris-memory.
 const { readJson, sendJson } = require('./security.cjs');
 const docs = require('./help-docs.json');
 const {chat} = require('./iris-chat.cjs');
+const {createGroq} = require('./iris-groq.cjs');
 const normalize = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const problem = (message, status = 400) => Object.assign(new Error(message), { status, publicMessage: message });
 const answers = {
@@ -46,7 +47,8 @@ async function planRequest(q, rank) {
   return {action:'build-dashboard',conditions,groupBy};
 }
 
-function createHelp(database, config, { fetch: request = fetch, now = Date.now } = {}) {
+function createHelp(database, config, { fetch: request = fetch, now = Date.now, readKey } = {}) {
+  const groq=createGroq({keyFile:config?.help?.keyFile,request,now,readKey});
   let pending = 0;
   let chatting = false;
   const limits = new Map();
@@ -75,7 +77,8 @@ function createHelp(database, config, { fetch: request = fetch, now = Date.now }
       else throw problem('Operação inválida.');
       return sendJson(res,200,{ok:true});
     }
-    if (typeof body.question !== 'string' || !body.question.trim() || body.question.length > 800 || body.consent !== 'local' && body.consent !== true)
+    const external = body.mode==='assistant' && body.consent==='groq' && body.conversation===true && store;
+    if (typeof body.question !== 'string' || !body.question.trim() || body.question.length > 800 || (!external && body.consent !== 'local' && body.consent !== true))
       throw problem('Confirme a consulta local e envie até 800 caracteres.');
     const question = body.question.trim();
     if (/gsk_[a-z0-9_-]{15,}|-----BEGIN .*PRIVATE KEY|\bBearer\s+\S{15,}/i.test(question)) throw problem('Não envie credenciais.');
@@ -88,7 +91,7 @@ function createHelp(database, config, { fetch: request = fetch, now = Date.now }
     const openChat = body.mode==='assistant' && body.conversation===true && store;
     const free = openChat && body.free===true;
     const proposal = !free && body.mode === 'assistant' && command(question);
-    if (proposal) return sendJson(res,200,{answer:'Confira a ação antes de confirmar.',proposal});
+    if (proposal && !external) return sendJson(res,200,{answer:'Confira a ação antes de confirmar.',proposal});
     pending++;
     try {
       if (body.mode === 'headers') {
@@ -113,6 +116,13 @@ function createHelp(database, config, { fetch: request = fetch, now = Date.now }
         if (reply) return sendJson(res,200,reply);
       }
       const prior = memory?.conversation?.topic;
+      if (external) {
+        const result=await groq(question,Boolean(!free && body.plan===true && body.boardId));
+        if (result) return sendJson(res,200,{...result,provider:'groq'});
+        res.setHeader('X-Atlas-IA','local');
+        if (proposal) return sendJson(res,200,{answer:'Confira a ação antes de confirmar.',proposal});
+        if (!free && body.browserFallback===true) return sendJson(res,200,{browserFallback:true,answer:''});
+      }
       const follow = prior && /^(e |como faco isso|explique melhor|mais detalhes|continue)/.test(q);
       const dashboard = /\b(painel|dashboard|graficos?|indicadores?|visualizacao)\b/.test(q) &&
         /\b(cri\w+|monte|montar|gere|gerar|quero|preciso|faca|fazer|gostaria|mostre|exiba|construa|prepare|elabore)\b/.test(q);

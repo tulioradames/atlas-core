@@ -41,6 +41,7 @@
 .atlas-help-messages{flex:1;min-height:0;overflow:auto;padding:16px;overflow-wrap:anywhere}
 .atlas-help-messages p{margin:0;white-space:pre-wrap;line-height:1.6}
 .atlas-help-answer{padding:12px 0;border-bottom:1px solid var(--v2-line)}
+#atlas-help .atlas-help-answer select{width:100%;min-height:36px;margin-top:8px}
 .atlas-help-user{margin:14px 0 0;padding:10px 12px;background:color-mix(in srgb,var(--v2-atlas) 12%,var(--v2-surface));border-radius:6px}
 #atlas-help a{color:var(--v2-atlas);display:inline-block;margin-top:8px;font-size:12px}
 #atlas-help form{padding:12px 16px;border-top:1px solid var(--v2-line)}

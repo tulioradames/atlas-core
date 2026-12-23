@@ -42,6 +42,8 @@ flowchart LR
 
 ## Novidades da V2.6.0
 
+**Revisão 6.** Quadros longos mantêm a posição lateral durante atualizações e arrastes. A Íris pode transformar colunas em subelementos inclusive em registros únicos, pedir a coluna em caso de dúvida e reaproveitar correções enquanto o usuário permanece no quadro. A integração opcional com a Groq usa a IA local como reserva.
+
 Painéis com setores, cartões de observação, indicadores por seleção e subelementos. Íris local com histórico privado, conversa livre, análises e prévia de ações. Importação de planilhas com preservação de status.
 
 Importação de pastas por setor: prévia, criação e atualização de registros, imagens, documentos e textos.
@@ -207,6 +209,10 @@ sessão, SMTP e chaves de assinatura ficam exclusivamente no servidor.
    8. Em `server/atlas-api/sql/`, aplique `011_exclusao_usuario_formularios.sql`, `012_iris_memory.sql` e `013_iris_history.sql`, nessa ordem.
 
 A Íris usa dois serviços privados na rede da API: `atlas-semantic:8080` (classificação em `server/atlas-ia`) e `iris-chat:8080` (servidor llama.cpp com API de chat compatível e streaming). Não exponha essas portas publicamente. Os pesos dos modelos não estão incluídos.
+
+Por padrão, a Íris funciona localmente. Para habilitar a opção externa, configure `ATLAS_HELP_KEY_FILE` na API com o caminho de um arquivo de segredo fora do repositório. No modo **Groq + local**, após autorização, a Íris envia à Groq a pergunta atual, sem anexar histórico nem linhas do quadro. Não inclua dados confidenciais na pergunta. As propostas de alteração exigem confirmação.
+
+Se faltar a chave, a cota acabar ou a consulta falhar, o Atlas usa o processamento local. Os limites internos são por processo e não substituem os limites da conta na Groq.
 2. Crie um usuário PostgreSQL exclusivo para a API e conceda a ele o papel
    `atlas_app_user` e acesso às tabelas internas da API.
 3. Configure os serviços por variáveis de ambiente fora do repositório.

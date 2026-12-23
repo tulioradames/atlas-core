@@ -34,7 +34,7 @@
     "test:perda-trabalho": "node tests/perda-de-trabalho-v2-4-2-unit.cjs",
     "test:forms": "node tests/public-forms-database.cjs && node tests/public-forms-server.cjs && node tests/public-forms-images.cjs && node tests/public-forms-images-database.cjs && node tests/public-forms-existing-items-database.cjs && node tests/public-forms-subitems-database.cjs && node tests/notification-sla-pglite.cjs && node tests/correcoes-v257-database.cjs",
     "test:forms-browser": "node tests/public-forms-browser.cjs",
-    "test:browser-all": "node tests/browser-smoke.cjs && node tests/kmz-import-unit.cjs && node tests/notification-dedup-browser.cjs && node tests/public-forms-browser.cjs",
+    "test:browser-all": "node tests/browser-smoke.cjs && node tests/board-scroll-browser.cjs && node tests/import-status-browser.cjs && node tests/kmz-import-unit.cjs && node tests/notification-dedup-browser.cjs && node tests/public-forms-browser.cjs",
     "test:api": "node --test server/atlas-api/tests/*.test.cjs",
     "test:files": "node server/atlas-files/test.cjs",
     "checksums": "node tools/gerar-checksums.cjs",
