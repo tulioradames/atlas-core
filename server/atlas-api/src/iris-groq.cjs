@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 
-const actions = ['plan','chat','convert','merge','summary','sum','average','status','group','import',
+const actions = ['query','derive','plan','chat','convert','merge','summary','sum','average','status','group','import',
   'table','calendar','kanban','gantt','dashboard','build-dashboard'];
 const properties = {
   action:{type:'string',enum:actions}, answer:{type:'string'}, argument:{type:'string'},
@@ -17,7 +17,16 @@ const stepFields={
     field:{type:'string'},op:{type:'string',enum:['eq','contains','gt','lt','empty']},value:{type:'string'}
   },required:['field','op','value'],additionalProperties:false}}
 };
-const schema = {type:'object',properties:{...properties,...stepFields,
+const projection={
+  value:{type:'string'},
+  metrics:{type:'array',items:{type:'object',properties:{
+    op:{type:'string',enum:['count','sum','average','median','min','max','distinct']},field:{type:'string'}
+  },required:['op'],additionalProperties:false}},
+  groupBy:{type:'array',items:{type:'string'}},
+  level:{type:'string',enum:['parents','children','all']},
+  sortField:{type:'string'},direction:{type:'string',enum:['asc','desc']},limit:{type:'integer'}
+};
+const schema = {type:'object',properties:{...properties,...stepFields,...projection,
   action:{type:'string',enum:[...actions,...stepFields.op.enum]},steps:{type:'array',items:{
   type:'object',properties:stepFields,required:['op'],additionalProperties:false
 }}},required:['action'],additionalProperties:false};
@@ -29,9 +38,11 @@ const system = [
   'ensure: target é nome do setor a criar ou reutilizar. create: name é nome do novo registro e target setor. move: target é destino (cria se faltar); where é lista de condições simultâneas {field:coluna,op:eq/contains/gt/lt/empty,value:valor}. Campos especiais Registro e Setor. scope all ou selected. Sem filtro só se explicitamente solicitado. Filhos acompanham pais.',
   'Separe intenção, fonte, filtros e destino. Nunca confunda criar setores com mover linhas. Para criar apenas setores: ensure para cada nome explícito ou catalog com by para um setor por valor da coluna, sem mover. Para criar E mover por categorias enumeradas: move por categoria com filtro eq.',
   'Para encaminhar cada registro ao destino correspondente ao valor de uma coluna, sem enumerar categorias: uma única etapa distribute, by é o título literal da coluna, sem target, where opcional. existing=true se forem destinos existentes, anteriores ou se só pediu mover. existing=false se também quiser criar destinos. Não invente valores nem use marcadores genéricos.',
-  'Para contar ou comparar quantidades por qualquer coluna, inclusive com filtros, use inspect com by e where. Setor e Registro também são colunas. Todas as etapas consultam os valores originais. Prefira os nomes literais desta pergunta a referências anteriores. Só use referências disponíveis.',
+  'Para QUALQUER pergunta sobre dados use action query, não chat. Nunca afirme resultados. O Atlas executa consultas no quadro. Retorne os campos diretamente, sem steps. Declare metrics (op e field), groupBy (lista de colunas), where (filtros simultâneos), level (parents, children, all). Registro significa nome do item, Setor significa grupo. Use nomes literais e preserve todas as restrições, inclusive filtros implícitos. Para valor zero use 0.',
+  'Para incluir filhos junto dos pais use all; excluir filhos = parents; apenas filhos = children. Totais e médias sem nível: all. Contagens por padrão: parents. Use count para existência e contagens, distinct para valores distintos. Para ranking indique sortField, direction e limit e não invente colunas. Se faltar a coluna numérica, omita field para o Atlas resolver. Para duplicados use count por Registro. Nunca entregue um resultado em texto.',
+  'derive = criar coluna calculada percentual. name é o título solicitado, argument a coluna de origem, value o percentual numérico antes de %. Não invente constantes ou fórmulas. Não há serviço de agendamento: explique o limite se o usuário pedir agendar, não abra o calendário.',
   'Para um só pedido claro proponha: convert = transformar uma coluna em subelementos de Registro (inclui linhas únicas); merge = agrupar apenas registros repetidos com uma coluna nomeando os filhos. Em ambos argument é o nome literal da coluna dos filhos.',
-  'summary = analisar quadro, atrasos ou duplicados. sum e average = soma e média, argument é o nome literal da coluna. status = alterar status apenas de linhas já selecionadas, argument é o novo valor literal. group = criar setor, argument é o nome literal.',
+  'summary = resumo geral do quadro. status = alterar status apenas de linhas já selecionadas, argument é o novo valor literal. group = criar setor, argument é o nome literal.',
   'import, table, calendar, kanban, gantt, dashboard abrem telas. build-dashboard cria painel, com filter e dimension. Use all e none quando não especificados. Campos de texto não usados ficam vazios.'
 ].join('\n');
 const sensitive = /gsk_[\w-]{12,}|-----BEGIN .*PRIVATE KEY|\bBearer\s+\S+|(?:senha|password|token|api[_ -]?key)\s*[:=]\s*\S+/i;
@@ -93,6 +104,36 @@ function normalizeEnvelope(result) {
   return {action:'plan',steps};
 }
 
+function validateRead(result,question,refs) {
+  const norm=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  const label=s=>{
+    if (s==='@field' && refs.field) return refs.field;
+    if (typeof s!=='string'||!s.trim()||s.length>120||sensitive.test(s)) return null;
+    if (/^(registro|nome|setor|status)$/i.test(s)) return s;
+    return norm(question).includes(norm(s))?s.trim():null;
+  };
+  const {metrics=[],groupBy=[],where=[],level,limit,sortField,direction}=result;
+  if (![metrics,groupBy,where].every(Array.isArray)||metrics.length>5||groupBy.length>3||where.length>8||
+      (level&&!projection.level.enum.includes(level))||(limit!=null&&(!Number.isInteger(limit)||limit<1||limit>100))||
+      (direction&&!projection.direction.enum.includes(direction))||(sortField&&!label(sortField))) return null;
+  const query={metrics:[],groupBy:[],where:[],level,limit,sortField:label(sortField),direction};
+  for (const metric of metrics) {
+    if (!projection.metrics.items.properties.op.enum.includes(metric?.op)||(metric.field&&!label(metric.field))) return null;
+    query.metrics.push({op:metric.op,field:label(metric.field)});
+  }
+  for (const field of groupBy) {
+    if (!label(field)) return null;
+    query.groupBy.push(label(field));
+  }
+  for (const t of where) {
+    if (!label(t?.field)||!['eq','ne','contains','gt','gte','lt','lte','empty','filled'].includes(t.op)) return null;
+    const value=['empty','filled'].includes(t.op)?'':String(t.value??'').trim();
+    if (value && (!norm(question).includes(norm(value)) && !(value==='0'&&/\bzero\b/.test(norm(question))))) return null;
+    query.where.push({field:label(t.field),op:t.op,value});
+  }
+  return {answer:'Consultando o quadro.',proposal:{action:'query',query}};
+}
+
 function validate(result,question,canPlan,refs={}) {
   result=normalizeEnvelope(result);
   if (!result) return null;
@@ -101,8 +142,16 @@ function validate(result,question,canPlan,refs={}) {
       !properties.filter.enum.includes(filter) || !properties.dimension.enum.includes(dimension) ||
       sensitive.test(answer) || sensitive.test(argument)) return null;
   if (action==='chat') return answer.trim() ? {answer:answer.trim().slice(0,4000)} : null;
+  if (action==='query') return canPlan?validateRead(result,question,refs):null;
   if (['convert','merge'].includes(action) && /\b(separ\w*|divid\w*|desagrup\w*|desmembr\w*)\b/i.test(question)) return null;
   if (!canPlan || /\b(não|nao|nunca|jamais|exclua|apague|remova)\b/iu.test(question)) return null;
+  if (action==='derive') {
+    const name=result.name?.trim(), percent=question.match(/(\d+(?:[.,]\d+)?)\s*%/);
+    if (!name || name.length>80 || !argument.trim() || !percent || !/coluna|campo/i.test(question) ||
+        !question.toLowerCase().includes(name.toLowerCase()) || !question.toLowerCase().includes(argument.toLowerCase()) ||
+        !/^\d+(?:[.,]\d+)?$/.test(result.value) || Number(String(result.value).replace(',','.'))!==Number(percent[1].replace(',','.'))) return null;
+    return {answer:'Confira a fórmula.',proposal:{action,name,source:argument,percent:Number(percent[1].replace(',','.'))}};
+  }
   if (action==='plan') {
     const {steps}=result;
     if (!Array.isArray(steps) || !steps.length || steps.length>24) return null;
@@ -151,13 +200,11 @@ function validate(result,question,canPlan,refs={}) {
   if (action==='group') proposal.name=name;
   if (action==='convert' || action==='merge') Object.assign(proposal,{action:'hierarchy',each:action==='convert',sourceColumn:name});
   if (action==='build-dashboard') Object.assign(proposal,{conditions:[filter],groupBy:dimension});
-  if (['sum','average','summary','status'].includes(action)) {
+  if (['sum','average'].includes(action)) return validateRead({...result,metrics:[{op:action,field:argument}]},question,refs);
+  if (['summary','status'].includes(action)) {
     proposal.action='operation';
-    if (action==='sum') contextQuestion='Some a coluna '+name;
-    if (action==='average') contextQuestion='Média de '+name;
     if (action==='status') contextQuestion='Altere o status dos selecionados para '+name;
     if (action!=='status' && /\bselecionad[oa]s?\b/i.test(question)) contextQuestion+=' dos selecionados';
-    if (action!=='status' && /\bsub[ -]?(itens|elementos)\b/i.test(question)) contextQuestion+=' somente subelementos';
   }
   return {answer:'Confira a proposta.',proposal,contextQuestion};
 }

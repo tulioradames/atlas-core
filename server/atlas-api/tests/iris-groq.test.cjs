@@ -97,6 +97,19 @@ test('a mesma operação direta ou em etapas preserva filtros e bloqueia conflit
   assert.equal(validate({action:'create',name:'SP',target:'Cliente'},q,true),null);
   assert.equal(validate({action:'inspect',by:'Cliente',where},q,false),null);
 });
+test('consulta composta: escopo e condições separados, sem ação livre',()=>{
+  const q='Compare a média e a soma de Horas por Equipe com Fase igual a Ativa';
+  const request={action:'query',metrics:[{op:'average',field:'Horas'},{op:'sum',field:'Horas'}],
+    groupBy:['Equipe'],level:'parents',where:[{field:'Fase',op:'eq',value:'Ativa'}]};
+  const {query}=validate(request,q,true).proposal;
+  assert.deepEqual(query.where,request.where);
+  assert.deepEqual(query.metrics,request.metrics);
+  assert.equal(validate(request,q,false),null);
+  assert.equal(validate({...request,groupBy:['Interno']},q,true),null);
+  assert.equal(validate({...request,metrics:[{op:'eval'}]},q,true),null);
+  assert.equal(validate({...request,where:[{field:'Fase',op:'eq',value:'Outra'}]},q,true),null);
+  assert.equal(validate({action:'derive',argument:'Horas',name:'Carga',value:'20'},'Crie coluna Carga com 10% de Horas',true),null);
+});
 test('Groq: não executar em conversa livre nem aceitar argumentos inventados',()=>{
   const p={...answer,action:'convert',argument:'Cliente'};
   assert.equal(validate(p,'Cliente',false),null);

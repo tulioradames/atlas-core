@@ -26,6 +26,7 @@ const ATLAS_VERSIONED = [
   './assets/vendor/leaflet.js',
   `./js/recent-files.js?v=${ATLAS_BUILD}`,
   `./js/icon-gallery.js?v=${ATLAS_BUILD}`,
+  `./js/iris-query.js?v=${ATLAS_BUILD}`,
   `./js/social.js?v=${ATLAS_BUILD}`,
   `./css/social.css?v=${ATLAS_BUILD}`,
   `./config/config.js?v=${ATLAS_BUILD}`,

@@ -359,7 +359,8 @@
       !/\b(grupos?|setor|setores|por coluna|por status)\b/.test(normalized) &&
       /\b(separ\w*|divid\w*|desagrup\w*|desmembr\w*)\b/.test(normalized) &&
       /\b(elementos?|registros?|sub[ -]?(itens|elementos?)|itens|filhos?|dois|duas)\b/.test(normalized));
-    const local = tool || (split ? 'split' : free ? '' : statusRequest && !blocked ? 'operation' : graphical || blocked || (recall && !followup) ? ''
+    const query = !free && !tool && !choice && !hierarchy && !shape && !graphical && options?.boardId?.() && window.AtlasQuery.intent(question);
+    const local = tool || (query ? 'query' : split ? 'split' : free ? '' : statusRequest && !blocked ? 'operation' : graphical || blocked || (recall && !followup) ? ''
       : choice || hierarchy || shape || (intent === 'hierarchy' && child) ? 'hierarchy'
       : operation || (intent === 'operation' && read) ? 'operation' : '');
     if (/gsk_[a-z0-9_-]{15,}|-----BEGIN .*PRIVATE KEY|\bBearer\s+\S{15,}|(?:senha|password|token|api[_ -]?key)\s*[:=]\s*\S+/i.test(question)) {
@@ -413,6 +414,16 @@
       if (response && !response.ok) throw new Error(data.error || 'Não foi possível consultar o assistente.');
       if (typeof data.answer !== 'string') throw new Error('Resposta inválida do assistente.');
       status.textContent = '';
+      if (query && !data.recall) {
+        const p=data.proposal;
+        if (p?.action!=='query' && !(p?.action==='plan' && p.steps?.length===1 && p.steps[0].op==='inspect'))
+          data.proposal={action:'query'};
+        data.contextQuestion=question;
+      }
+      if (!free && /\b(agend\w*|program\w*)\b/.test(normalized) && /\b(envio|enviar|resumo|relatorio|recorrent\w*|toda|todo)\b/.test(normalized)) {
+        data.proposal=null;
+        data.answer='Ainda não há envio agendado de relatórios pela Íris. Nenhum envio foi programado.';
+      }
       if (data.proposal && !free) {
         const instruction = metric ? (learned==='sum'?'Some a coluna ':'Média de ')+sample.column
           : !learned && local === 'operation' && statusRequest

@@ -5352,8 +5352,69 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
     }};
   }
 
+  async function queryAssistantBoard(context,proposal,question,allowed) {
+    const {board}=context;
+    if (!await ensureBoardViewData(board,{full:true,renderAfter:false}) || !allowed())
+      return {info:'Não consegui carregar o quadro inteiro. Não calculei um resultado parcial.'};
+    const groups=board.groups.filter(g=>hasPermission('view',{...context,groupId:g.id}));
+    const ids=new Set(groups.map(g=>g.id));
+    const entries=flatBoardItems(board).filter(r=>!r.item.archived && !r.parent?.archived && ids.has(r.group.id) &&
+      hasPermission('view',{...context,groupId:r.group.id,itemId:r.item.id}));
+    try {
+      const plan=window.AtlasQuery.compile(question,visibleAssistantColumns(context),groups,proposal);
+      const rows=entries.map(({item,group,parent})=>({
+        name:item.name,group:group.name,child:Boolean(parent),selected:runtime.selectedItems.has(item.id),
+        read(c) {
+          if (!columnAppliesToGroup(c,group.id)) return undefined;
+          const target={...context,groupId:group.id,columnId:c.id};
+          if (!hasPermission('view',target) || !hasPermission('view',{...target,itemId:item.id}))
+            throw new Error('Não há acesso a todos os campos do recorte. Não calculei um resultado parcial.');
+          return item.values?.[c.id]??'';
+        }
+      }));
+      return {info:window.AtlasQuery.run(plan,rows)};
+    } catch(error) {
+      return {info:error instanceof TypeError?'Não consegui interpretar os campos da consulta.':error.message};
+    }
+  }
+
+  function prepareDerivedColumn(context,proposal,question,allowed) {
+    const {board}=context, {source,name,percent}=proposal;
+    const key=normalizeSearchText;
+    const matches=board.columns.filter(c=>key(c.name)===key(source));
+    const c=matches[0];
+    if (matches.length!==1 || !['number','currency'].includes(c.type) || /[{}]/.test(c.name) ||
+        !Number.isFinite(percent) || percent<0 || !key(name) || !key(question).includes(key(name)) ||
+        !board.groups.every(g=>columnAppliesToGroup(c,g.id) && hasPermission('view',{...context,groupId:g.id,columnId:c.id})))
+      return {info:'Indique uma coluna numérica comum a todos os setores e um percentual.'};
+    const revision=runtime.dataRevision;
+    const valid=()=>allowed() && runtime.dataRevision===revision && board.columns.includes(c) &&
+      !board.columns.some(entry=>key(entry.name)===key(name));
+    if (!valid()) return {info:'Já existe uma coluna com esse nome.'};
+    const formula='{'+c.name+'} * '+percent+' / 100';
+    let pending=true;
+    return {title:board.name+'\nCriar coluna calculada em todos os setores: '+name+'\n'+formula,async run(){
+      if (!pending || !valid()) return 'Prévia expirada.';
+      pending=false;
+      if (!await confirmServerConnection() || !await waitForAssistantSync() || !valid()) return 'Confira a conexão e atualize a prévia.';
+      const created=column(id('col'),name,'formula',{formula,format:c.type==='currency'?'currency':'number',settings:{group_id:null}});
+      const remote=runtime.remoteMode;
+      if (remote) {
+        if (!await syncRemoteData() || !valid()) return 'Aguarde a sincronização. Nada foi criado.';
+        const row=remoteColumnRow(board,created,board.columns.length);
+        const {data,error}=await runtime.authClient.rpc('atlas_v2_apply_sync_batch',{p_changes:{atlas_v2_columns:[row]},p_removals:{}});
+        if (error || !data?.success || Number(data.applied)!==1 || !valid()) return 'Não consegui confirmar a gravação. Atualize o quadro.';
+        replaceRemoteBaselineRow('atlas_v2_columns',row);
+      }
+      board.columns.push(created);
+      saveData('Fórmula criada pela Íris',{remote:!remote});
+      render();
+      return 'Coluna calculada criada: '+name+'.';
+    }};
+  }
+
   function prepareAssistantAction(proposal, boardId, question, choice) {
-    if (proposal.action==='plan' && runtime.remoteMode && !choice?.syncReady) {
+    if (['plan','query','derive'].includes(proposal.action) && runtime.remoteMode && !choice?.syncReady) {
       return waitForAssistantSync().then(ok=>ok
         ? prepareAssistantAction(proposal,boardId,question,{syncReady:true})
         : {info:'Não foi possível atualizar o quadro. Nenhuma ação foi aplicada.'});
@@ -5363,11 +5424,13 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
     const creating = action === 'group';
     const importing = action === 'import';
     const inspect=action==='plan' && Array.isArray(proposal.steps) && proposal.steps.every(s=>s.op==='inspect');
-    const permission = creating || (!inspect && ['plan','split','hierarchy','build-dashboard','refine-dashboard'].includes(action)) ? 'configure' : importing ? 'create' : 'view';
+    const permission = creating || (!inspect && ['derive','plan','split','hierarchy','build-dashboard','refine-dashboard'].includes(action)) ? 'configure' : importing ? 'create' : 'view';
     const allowed = () => runtime.page === 'board' && context?.board.id === boardId && boardId &&
       findBoard()?.board === context.board && hasPermission(permission, context) &&
       !runtime.importReviewOpen && !document.getElementById('atlas-v2-overlay-root')?.childElementCount;
     if (!allowed()) return null;
+    if (action==='query' || (inspect && question && proposal.steps.length===1)) return queryAssistantBoard(context,proposal,question,allowed);
+    if (action==='derive') return prepareDerivedColumn(context,proposal,question,allowed);
     if (action === 'build-dashboard') return planDashboard(context,proposal,question,allowed);
     if (action === 'refine-dashboard') return refineDashboard(context.board,proposal,allowed);
     if (action === 'operation') return prepareBoardOperation(context,question,allowed);
