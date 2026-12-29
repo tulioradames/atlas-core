@@ -15,7 +15,7 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
   // pre-cache. tests/static-audit.cjs falha se index.html e ATLAS_BUILD
   // divergirem, que era a causa dos casos de "publiquei mas continua igual".
   // ---------------------------------------------------------------------------
-  const ATLAS_BUILD = '2.6.0-iris-contexto-r10';
+  const ATLAS_BUILD = '2.6.0-mapa-kmz-r11';
   window.__ATLAS_BUILD__ = ATLAS_BUILD;
 
   // Changelog exibido na tela de Inicio. Toda alteracao funcional ou correcao
@@ -11451,7 +11451,54 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
     };
   }
 
+  function mapAttachmentType(entry) {
+    const ext = /\.(kmz|kml)$/i.exec(entry?.name || '');
+    return ext?.[1].toLowerCase() || /google-earth\.(kmz|kml)/i.exec(entry?.mimeType || '')?.[1].toLowerCase();
+  }
+
+  async function openAttachmentMap(host, data) {
+    const { entry, context } = data;
+    try {
+      if (entry.size > 20 * 1024 * 1024) throw new Error('A prévia aceita mapas de até 20 MB.');
+      const connection = storageConnection(entry.storageConnectionId) || storageForContext(context);
+      let url = entry.dataUrl || entry.viewUrl || entry.url || '';
+      const fileId = atlasFilesLegacyLinkId(url);
+      if (!entry.dataUrl && connection && storageType(connection) === 'local' && (fileId || entry.fileId)) {
+        const link = await callDriveConnector(connection, context.board.id, { action: 'link', fileId: fileId || entry.fileId });
+        url = link?.url;
+      }
+      if (!url || !/^(https?:|data:|blob:|\/)/i.test(url)) throw new Error('Link do mapa indisponível.');
+      if (!host.isConnected) return;
+      const [response] = await Promise.all([
+        fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(45000) }),
+        loadAssetScript('./assets/vendor/leaflet.js', () => Boolean(window.L?.map)),
+        loadAssetScript(`./js/kmz-import.js?v=${ATLAS_BUILD}`, () => Boolean(window.AtlasKmzImport?.mapDocument)),
+        loadAssetScript(`./js/kmz-viewer.js?v=${ATLAS_BUILD}`, () => Boolean(window.AtlasKmzViewer))
+      ]);
+      if (!response.ok || !response.body) throw new Error('Não foi possível acessar o arquivo.');
+      const reader = response.body.getReader();
+      const chunks = [];
+      let size = 0;
+      while (host.isConnected) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 20 * 1024 * 1024) {
+          await reader.cancel();
+          throw new Error('A prévia aceita mapas de até 20 MB.');
+        }
+        chunks.push(value);
+      }
+      if (!host.isConnected) return reader.cancel();
+      const doc = await window.AtlasKmzImport.mapDocument(await new Blob(chunks).arrayBuffer(), mapAttachmentType(entry) === 'kmz');
+      if (host.isConnected) window.AtlasKmzViewer.draw(host, doc);
+    } catch (error) {
+      if (host.isConnected) host.textContent = error.constructor === Error ? error.message : 'Não foi possível abrir o mapa. Tente abrir o original.';
+    }
+  }
+
   function attachmentPreviewMarkup(entry, column) {
+    if (mapAttachmentType(entry)) return '<div class="atlas-attachment-map" aria-label="Mapa do anexo">Carregando mapa…</div>';
     const mimeType = String(entry?.mimeType || '').toLowerCase();
     const imageLike = column?.type === 'image' || mimeType.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(entry?.name || '');
     if (imageLike) {
@@ -11554,7 +11601,16 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
     root.innerHTML = `<div class="atlas-v2-overlay atlas-v2-image-overlay" data-action="overlay-backdrop"><section class="atlas-v2-image-viewer ${historyPanel ? 'has-history' : ''}" role="dialog" aria-modal="true" aria-label="Visualizador de anexos"><header><span><strong>${escapeHtml(entry.name || 'Arquivo')}</strong><small>${runtime.imageViewer.index + 1} de ${attachments.length}</small></span>${imageControls}<button type="button" data-action="close-overlay" title="Fechar"><i data-lucide="x"></i></button></header><div class="atlas-v2-image-stage atlas-v2-attachment-stage ${imageLike ? 'is-image' : ''}"><button type="button" data-action="viewer-previous" title="Arquivo anterior" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-left"></i></button><div class="atlas-v2-viewer-media">${attachmentPreviewMarkup(entry, column)}</div><button type="button" data-action="viewer-next" title="Próximo arquivo" ${attachments.length < 2 ? 'disabled' : ''}><i data-lucide="chevron-right"></i></button></div><footer><span>${escapeHtml(attachmentStorageLabel(entry, data.context))}</span>${entry.viewUrl ? `<a class="atlas-v2-button atlas-v2-button-quiet" href="${attr(entry.viewUrl)}" target="_blank" rel="noopener noreferrer"${atlasFilesLegacyLinkId(entry.viewUrl) ? ' data-action="viewer-open-original"' : ''}><i data-lucide="external-link"></i>Abrir original</a>` : ''}${hasPermission('edit', data.context) ? '<button class="atlas-v2-button atlas-v2-button-danger" type="button" data-action="viewer-remove"><i data-lucide="trash-2"></i>Remover</button>' : ''}</footer></section>${historyPanel}</div>`;
     applyImageViewerTransform();
     refreshIcons(root);
-    if (imageLike) void hydrateSecureViewerImage(data);
+    const mapHost = root.querySelector('.atlas-attachment-map');
+    if (mapHost) {
+      const fullscreen = root.querySelector('[data-action="close-overlay"]').cloneNode(false);
+      fullscreen.dataset.action = 'viewer-fullscreen';
+      fullscreen.title = 'Tela cheia';
+      fullscreen.innerHTML = '<i data-lucide="maximize-2"></i>';
+      root.querySelector('[data-action="close-overlay"]').before(fullscreen);
+      refreshIcons(fullscreen);
+      void openAttachmentMap(mapHost, data);
+    } else if (imageLike) void hydrateSecureViewerImage(data);
   }
 
   // Servidor de arquivos: o endereco gravado no anexo (view_url/thumbnail_url)
@@ -17883,6 +17939,7 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
   }
 
   function handleKeydown(event) {
+    if (event.target.closest?.('.atlas-attachment-map') && event.key !== 'Escape' && event.key !== 'Tab') return;
     if (document.body.classList.contains('atlas-v2-auth-locked')) return;
     if (event.key === 'Tab' && !event.defaultPrevented && trapOverlayFocus(event)) return;
     // O menu da coluna e a camada mais de cima: Escape fecha ele primeiro, sem
@@ -17975,6 +18032,7 @@ window.__ATLAS_VERSION__ = '2.6.0 OFICIAL';
   }
 
   function handleWheel(event) {
+    if (event.target.closest?.('.atlas-attachment-map')) return;
     if (runtime.imageViewer && event.target.closest?.('.atlas-v2-viewer-media')) {
       event.preventDefault();
       setImageViewerZoom((runtime.imageViewer.zoom || 1) + (event.deltaY < 0 ? 0.2 : -0.2));

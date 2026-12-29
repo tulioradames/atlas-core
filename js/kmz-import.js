@@ -91,10 +91,15 @@
     return decodeKml(content);
   }
 
-  function parseKml(xml) {
+  function parseDocument(xml) {
     if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('KML com entidades externas não é aceito.');
     const document = new DOMParser().parseFromString(xml, 'application/xml');
     if (document.querySelector('parsererror') || document.documentElement.localName !== 'kml') throw new Error('KML inválido.');
+    return document;
+  }
+
+  function parseKml(xml) {
+    const document = parseDocument(xml);
     const rows = [];
     const types = [];
     const extraNames = new Set();
@@ -173,6 +178,10 @@
   }
 
   root.AtlasKmzImport = {
+    async mapDocument(buffer, compressed) {
+      if (buffer.byteLength > MAX_KML_BYTES) throw new Error('O mapa ultrapassa o limite de 20 MB.');
+      return parseDocument(compressed ? await kmlFromKmz(buffer) : decodeKml(new Uint8Array(buffer)));
+    },
     coordinateKey,
     plan,
     async read(file) {

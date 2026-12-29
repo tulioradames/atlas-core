@@ -21,6 +21,9 @@ const ATLAS_VERSIONED = [
   `./css/v2.css?v=${ATLAS_BUILD}`,
   `./js/v2.js?v=${ATLAS_BUILD}`,
   `./js/kmz-import.js?v=${ATLAS_BUILD}`,
+  `./js/kmz-viewer.js?v=${ATLAS_BUILD}`,
+  './assets/vendor/leaflet.css',
+  './assets/vendor/leaflet.js',
   `./js/recent-files.js?v=${ATLAS_BUILD}`,
   `./js/icon-gallery.js?v=${ATLAS_BUILD}`,
   `./js/social.js?v=${ATLAS_BUILD}`,
@@ -53,7 +56,7 @@ const ATLAS_SHELL = [...ATLAS_STATIC, ...ATLAS_VERSIONED];
 // Codigo proprio do Atlas: precisa aparecer atualizado ja no primeiro
 // carregamento depois de uma publicacao. Por isso vai por rede primeiro, com o
 // cache apenas como reserva para uso offline.
-const APP_CODE_PATTERN = /\/(?:css\/(?:v2|atlas-design|social|public-forms-manager)\.css|js\/(?:v2|kmz-import|social|recent-files|icon-gallery|public-forms-manager)\.js|public-forms\/form-core\.js|config\/config\.js)$/;
+const APP_CODE_PATTERN = /\/(?:css\/(?:v2|atlas-design|social|public-forms-manager)\.css|js\/(?:v2|kmz-viewer|kmz-import|social|recent-files|icon-gallery|public-forms-manager)\.js|public-forms\/form-core\.js|config\/config\.js)$/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
